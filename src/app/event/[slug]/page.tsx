@@ -20,8 +20,8 @@ export default async function EventLanding({ params }: PageProps<"/event/[slug]"
         <nav className="flex items-center gap-3 sm:gap-5">
           <HowToJoin />
           <Link href={`${base}/gallery`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold whitespace-nowrap text-white/80 hover:text-white">
-            <Images className="size-4" aria-hidden />
-            Galeri
+            <Images className="size-5 min-[360px]:size-4" aria-hidden />
+            <span className="max-[359px]:sr-only">Galeri</span>
           </Link>
         </nav>
       </header>
@@ -96,9 +96,7 @@ async function LiveDetails({ slug }: { slug: string }) {
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-white/70">
         <StatusLabel status={event.event_status} />
         <span aria-hidden>·</span>
-        <span className="tabular-nums">{event.approved_count.toLocaleString("id-ID")} foto</span>
-        <span aria-hidden>·</span>
-        <span className="tabular-nums">jatah {event.max_photos_per_guest} foto</span>
+        <span className="tabular-nums">{event.approved_count.toLocaleString("id-ID")} foto di album bersama</span>
       </p>
     </div>
   );

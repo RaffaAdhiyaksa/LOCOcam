@@ -53,8 +53,8 @@ export function HowToJoin() {
         onClick={open}
         className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold whitespace-nowrap text-white/80 hover:text-white"
       >
-        <CircleHelp className="size-4" aria-hidden />
-        Cara ikut
+        <CircleHelp className="size-5 min-[360px]:size-4" aria-hidden />
+        <span className="max-[359px]:sr-only">Cara ikut</span>
       </button>
 
       {/* Native <dialog>: focus trapping and Escape come with it. */}
