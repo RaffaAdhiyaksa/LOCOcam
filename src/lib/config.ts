@@ -23,8 +23,13 @@ export function publicEnv() {
   return { url, anonKey };
 }
 
+/**
+ * Public origin of the app, used for absolute links (link-preview image, metadata).
+ * NEXT_PUBLIC_APP_URL wins; on Vercel it falls back to the project's production domain, which Vercel sets itself.
+ */
 export function appUrl() {
-  return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return (process.env.NEXT_PUBLIC_APP_URL || (vercel ? `https://${vercel}` : "http://localhost:3000")).replace(/\/+$/, "");
 }
 
 export function eventUrl(slug = EVENT_SLUG) {
