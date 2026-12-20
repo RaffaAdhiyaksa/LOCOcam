@@ -26,6 +26,15 @@ export const metadata: Metadata = {
   },
   description: "Kamera bersama Anniversary INSIGHT HIMA IF 2026. Every moment, every perspective.",
   applicationName: "INSIGHT MEMORY",
+  // Link previews (WhatsApp, Instagram, X): the image itself is app/opengraph-image.jpg.
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    siteName: "INSIGHT MEMORY",
+    title: "INSIGHT MEMORY — Anniversary INSIGHT HIMA IF 2026",
+    description: "Scan, jepret depan + belakang, dan lihat kenangan bersama di satu album.",
+  },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = {
