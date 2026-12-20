@@ -2,10 +2,28 @@
 
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import type { GalleryPhoto } from "@/lib/types";
 
 const timeFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" });
+
+/** Phones that can hand an image file to the system share sheet ("Simpan Gambar" puts it straight in the photo gallery). */
+function canShareImages() {
+  if (typeof navigator === "undefined" || !navigator.canShare || !window.matchMedia("(pointer: coarse)").matches) return false;
+  try {
+    return navigator.canShare({ files: [new File([""], "x.jpg", { type: "image/jpeg" })] });
+  } catch {
+    return false;
+  }
+}
+
+function fileName(photo: GalleryPhoto) {
+  try {
+    return new URL(photo.downloadUrl).searchParams.get("download") || `insight-memory-${photo.id.slice(0, 8)}.jpg`;
+  } catch {
+    return `insight-memory-${photo.id.slice(0, 8)}.jpg`;
+  }
+}
 
 interface LightboxProps {
   photos: GalleryPhoto[];
@@ -17,6 +35,35 @@ export function Lightbox({ photos, index, onIndex }: LightboxProps) {
   const photo = index === null ? null : photos[index];
   const hasPrev = index !== null && index > 0;
   const hasNext = index !== null && index < photos.length - 1;
+
+  // On phones, prepare the open photo as a file so the share sheet can open within the tap
+  // (iOS refuses a share started after a slow download). The image is already in the browser cache.
+  const [shareable, setShareable] = useState<{ id: string; file: File } | null>(null);
+  const photoId = photo?.id;
+  const photoUrl = photo?.url;
+  useEffect(() => {
+    if (!photoId || !photoUrl || !photo || !canShareImages()) return;
+    let alive = true;
+    const name = fileName(photo);
+    fetch(photoUrl)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("fetch_failed"))))
+      .then((blob) => alive && setShareable({ id: photoId, file: new File([blob], name, { type: "image/jpeg" }) }))
+      .catch(() => undefined); // the plain download link still works
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the photo's identity
+  }, [photoId, photoUrl]);
+
+  function download(e: MouseEvent<HTMLAnchorElement>) {
+    const file = shareable && photo && shareable.id === photo.id ? shareable.file : null;
+    if (!file || !navigator.canShare?.({ files: [file] })) return; // desktop: the link downloads the JPG
+    e.preventDefault();
+    const fallback = photo!.downloadUrl;
+    navigator.share({ files: [file] }).catch((err: unknown) => {
+      if ((err as Error | undefined)?.name !== "AbortError") window.location.href = fallback;
+    });
+  }
 
   useEffect(() => {
     if (index === null) return;
@@ -59,7 +106,7 @@ export function Lightbox({ photos, index, onIndex }: LightboxProps) {
               <p className="text-xs text-white/60">{timeFmt.format(new Date(photo.capturedAt))}</p>
             </div>
             <div className="flex gap-2">
-              <a href={photo.downloadUrl} download className="glass grid size-11 place-items-center rounded-full" aria-label="Unduh foto">
+              <a href={photo.downloadUrl} download={fileName(photo)} onClick={download} className="glass grid size-11 place-items-center rounded-full" aria-label="Unduh foto">
                 <Download className="size-5" aria-hidden />
               </a>
               <button type="button" onClick={() => onIndex(null)} className="glass grid size-11 place-items-center rounded-full" aria-label="Tutup">
@@ -84,6 +131,7 @@ export function Lightbox({ photos, index, onIndex }: LightboxProps) {
               {/* eslint-disable-next-line @next/next/no-img-element -- storage URL */}
               <img
                 src={photo.url}
+                crossOrigin="anonymous"
                 alt={`Foto oleh ${photo.guestName}`}
                 draggable={false}
                 width={photo.width}
