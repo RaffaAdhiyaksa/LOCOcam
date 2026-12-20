@@ -161,15 +161,36 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-.sand-stream {
-  stroke-dasharray: 5 6;
-  animation: sand 0.9s linear infinite;
+/* Landing logo: slow float with a soft breathing glow; every cycle the hourglass turns over once. */
+.logo-float {
+  animation: logo-float 6s ease-in-out infinite;
+}
+.logo-turn {
+  animation: logo-turn 9s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  filter: drop-shadow(0 0 28px rgb(240 75 154 / 0.35));
+}
+.logo-glow {
+  animation: logo-glow 6s ease-in-out infinite;
+}
+.twinkle {
+  animation: twinkle 2.8s ease-in-out infinite;
 }
 
-@keyframes sand {
-  to {
-    stroke-dashoffset: -22;
-  }
+@keyframes logo-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3%); }
+}
+@keyframes logo-turn {
+  0%, 78% { transform: rotate(0deg); }
+  92%, 100% { transform: rotate(360deg); }
+}
+@keyframes logo-glow {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 0.8; transform: scale(1.05); }
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.7) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.1) rotate(45deg); }
 }
 
 @keyframes shimmer {

@@ -10,16 +10,18 @@ export type CameraState =
   | { kind: "idle" }
   | { kind: "starting" }
   | { kind: "live" }
+  /** Single-camera device "flipped" to its missing side: stream released, viewfinder black. */
+  | { kind: "covered" }
   | { kind: "error"; reason: CameraError };
 
 export const CAMERA_ERROR_TEXT: Record<CameraError, { title: string; body: string }> = {
   denied: {
     title: "Izin kamera ditolak",
-    body: "Izinkan akses kamera untuk situs ini di pengaturan browser, lalu coba lagi. Kamu juga bisa mengirim foto dari galeri.",
+    body: "Izinkan akses kamera untuk situs ini di pengaturan browser, lalu coba lagi. Di HP, kamu juga bisa memakai kamera bawaan.",
   },
   not_found: {
     title: "Kamera tidak ditemukan",
-    body: "Perangkat ini tidak memiliki kamera yang bisa dipakai. Kirim foto dari galeri sebagai gantinya.",
+    body: "Perangkat ini tidak memiliki kamera yang bisa dipakai. Di HP, pakai kamera bawaan sebagai gantinya.",
   },
   busy: {
     title: "Kamera sedang dipakai",
@@ -27,7 +29,7 @@ export const CAMERA_ERROR_TEXT: Record<CameraError, { title: string; body: strin
   },
   unsupported: {
     title: "Browser belum mendukung",
-    body: "Kamera langsung butuh browser modern lewat HTTPS. Buka di Chrome/Safari terbaru, atau kirim foto dari galeri.",
+    body: "Kamera langsung butuh browser modern lewat HTTPS. Buka di Chrome/Safari terbaru, atau pakai kamera bawaan HP.",
   },
   interrupted: {
     title: "Kamera terputus",
@@ -35,7 +37,7 @@ export const CAMERA_ERROR_TEXT: Record<CameraError, { title: string; body: strin
   },
   unknown: {
     title: "Kamera gagal dibuka",
-    body: "Terjadi kendala saat membuka kamera. Coba lagi, atau kirim foto dari galeri.",
+    body: "Terjadi kendala saat membuka kamera. Coba lagi, atau pakai kamera bawaan HP.",
   },
 };
 
@@ -59,18 +61,51 @@ function classify(e: unknown): CameraError {
   }
 }
 
+async function countCameras(): Promise<number> {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").length;
+  } catch {
+    return 1;
+  }
+}
+
+const BUSY = new Set(["NotReadableError", "TrackStartError", "AbortError"]);
+
+/**
+ * getUserMedia that rides out a device still being released: on Windows and some Androids the camera
+ * stays "in use" for a moment after its previous track stops, which made a quick flip fail as busy.
+ */
+async function getWithRetry(constraints: MediaStreamConstraints, cancelled: () => boolean): Promise<MediaStream> {
+  for (const wait of [0, 400, 1000, 2000]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (cancelled()) break;
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      if (!BUSY.has((e as Error | undefined)?.name ?? "") || wait === 2000) throw e;
+    }
+  }
+  throw new DOMException("superseded", "AbortError");
+}
+
 /**
  * Owns the MediaStream: starts only on an explicit call (a user tap), stops
  * every track when hidden, unmounted or switched, and never requests audio.
+ *
+ * Flip always works and can be pressed any number of times:
+ * - several cameras: switches front/back; if the other camera refuses, the previous one is reopened;
+ * - one camera (laptops): the "other side" is a black viewfinder with the camera released,
+ *   and flipping again reopens the camera that was live.
  */
 export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
   const [state, setState] = useState<CameraState>({ kind: "idle" });
   const [facing, setFacing] = useState<Facing>("environment");
-  const [canSwitch, setCanSwitch] = useState(false);
   const streamRef = useRef<MediaStream | null>(null);
   const attempt = useRef(0);
   const resumeOnShow = useRef(false);
   const facingRef = useRef<Facing>("environment");
+  const cameraCount = useRef(0);
+  const coveredRef = useRef(false);
 
   const stop = useCallback(() => {
     attempt.current++; // invalidates any start still in flight
@@ -79,44 +114,53 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
     if (videoRef.current) videoRef.current.srcObject = null;
   }, [videoRef]);
 
-  const start = useCallback(
-    async (wanted: Facing = facingRef.current) => {
+  /** Opens a camera and goes live. Errors are returned, not shown, so the caller decides whether to fall back. */
+  const open = useCallback(
+    async (wanted: Facing, strict: boolean): Promise<"ok" | "superseded" | { error: unknown }> => {
       stop();
       const id = attempt.current;
-      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-        setState({ kind: "error", reason: "unsupported" });
-        return;
-      }
-      setState({ kind: "starting" });
-
+      const constraints: MediaStreamConstraints = {
+        audio: false,
+        video: {
+          facingMode: strict ? { exact: wanted } : { ideal: wanted },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+      };
       let stream: MediaStream;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: wanted }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        });
+        stream = await getWithRetry(constraints, () => id !== attempt.current);
       } catch (e) {
-        // Only an unsatisfiable constraint is worth a second, unconstrained try.
-        if ((e as Error | undefined)?.name !== "OverconstrainedError") {
-          if (id === attempt.current) setState({ kind: "error", reason: classify(e) });
-          return;
-        }
+        if (id !== attempt.current) return "superseded";
+        // Only an unsatisfiable constraint is worth a second, unconstrained try (never when switching strictly).
+        if (strict || (e as Error | undefined)?.name !== "OverconstrainedError") return { error: e };
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+          stream = await getWithRetry({ audio: false, video: true }, () => id !== attempt.current);
         } catch (e2) {
-          if (id === attempt.current) setState({ kind: "error", reason: classify(e2) });
-          return;
+          return id !== attempt.current ? "superseded" : { error: e2 };
         }
       }
 
       if (id !== attempt.current) {
         stream.getTracks().forEach((t) => t.stop()); // superseded by a newer start/stop
-        return;
+        return "superseded";
       }
 
+      cameraCount.current = await countCameras();
+      if (id !== attempt.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return "superseded";
+      }
+
+      // Trust what the browser reports; laptops usually report nothing, and their one camera faces the user.
+      const reported = stream.getVideoTracks()[0]?.getSettings().facingMode;
+      const actual: Facing =
+        reported === "user" || reported === "environment" ? reported : cameraCount.current > 1 ? wanted : "user";
+
       streamRef.current = stream;
-      facingRef.current = wanted;
-      setFacing(wanted);
+      coveredRef.current = false;
+      facingRef.current = actual;
+      setFacing(actual);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => {
         if (streamRef.current !== stream) return;
         stop();
@@ -129,18 +173,47 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
         await video.play().catch(() => undefined); // muted + playsInline: allowed without a gesture
       }
       setState({ kind: "live" });
-
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then((d) => setCanSwitch(d.filter((x) => x.kind === "videoinput").length > 1))
-        .catch(() => setCanSwitch(false));
+      return "ok";
     },
     [stop, videoRef],
   );
 
-  const flip = useCallback(() => {
-    void start(facingRef.current === "environment" ? "user" : "environment");
-  }, [start]);
+  const start = useCallback(
+    async (wanted: Facing = facingRef.current) => {
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+        setState({ kind: "error", reason: "unsupported" });
+        return;
+      }
+      setState({ kind: "starting" });
+      const r = await open(wanted, false);
+      if (typeof r === "object") setState({ kind: "error", reason: classify(r.error) });
+    },
+    [open],
+  );
+
+  const flip = useCallback(async () => {
+    // Back from the black side: reopen the camera that was live before.
+    if (coveredRef.current) {
+      coveredRef.current = false;
+      await start(facingRef.current);
+      return;
+    }
+    // One camera: flipping shows the black "other side" and releases the camera.
+    if (cameraCount.current <= 1) {
+      stop();
+      coveredRef.current = true;
+      setState({ kind: "covered" });
+      return;
+    }
+    const previous = facingRef.current;
+    const next: Facing = previous === "environment" ? "user" : "environment";
+    setState({ kind: "starting" });
+    const r = await open(next, true);
+    if (r === "ok" || r === "superseded") return;
+    // The other camera refused (or does not exist as that facing): keep the user shooting with the previous one.
+    const back = await open(previous, false);
+    if (typeof back === "object") setState({ kind: "error", reason: classify(back.error) });
+  }, [open, start, stop]);
 
   // Release the camera while the tab is hidden; resume when it returns.
   useEffect(() => {
@@ -162,5 +235,5 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
     };
   }, [start, stop]);
 
-  return { state, facing, canSwitch, start, stop, flip, hasStream: () => streamRef.current !== null };
+  return { state, facing, start, stop, flip, hasStream: () => streamRef.current !== null };
 }

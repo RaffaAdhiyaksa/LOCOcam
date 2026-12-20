@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, ChevronLeft, ImagePlus, Images, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
+import { Camera, ChevronLeft, Images, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
 import Link from "next/link";
 import { use, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { browser } from "react-dom";
@@ -30,7 +30,6 @@ export function CameraScreen({ slug }: { slug: string }) {
   const [review, setReview] = useState<Review | null>(null);
   const [processing, setProcessing] = useState(false);
   const [flash, setFlash] = useState(0);
-  const galleryInput = useRef<HTMLInputElement>(null);
   const nativeCameraInput = useRef<HTMLInputElement>(null);
 
   const [queue] = useState(
@@ -106,7 +105,8 @@ export function CameraScreen({ slug }: { slug: string }) {
   const max = event?.max_photos_per_guest ?? 0;
   const remaining = me ? Math.max(0, max - me.used - queue.pendingCount) : null;
   const uploadsOpen = event?.uploads_open ?? false;
-  const canShoot = cam.state.kind === "live" && !review && !processing && uploadsOpen && (remaining ?? 0) > 0;
+  // Before the event (or after uploads close) the camera still works as a try-out; only sending is locked.
+  const canShoot = cam.state.kind === "live" && !review && !processing && (remaining ?? 0) > 0;
   const lastThumb = items.at(-1)?.preview ?? me?.photos[0]?.thumbUrl ?? null;
 
   async function shoot() {
@@ -129,7 +129,7 @@ export function CameraScreen({ slug }: { slug: string }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (!uploadsOpen || (remaining ?? 0) <= 0) return;
+    if ((remaining ?? 0) <= 0) return;
     setProcessing(true);
     try {
       const image = await processFile(file);
@@ -142,12 +142,13 @@ export function CameraScreen({ slug }: { slug: string }) {
   }
 
   function confirm() {
-    if (!review) return;
+    if (!review || !uploadsOpen) return;
     queue.add(review.image, URL.createObjectURL(review.image.thumb));
     setReview(null); // effect cleanup revokes the review URL
   }
 
-  const blocked = me && (!uploadsOpen || remaining === 0);
+  const quotaDone = !!me && uploadsOpen && remaining === 0;
+  const tryOut = !!me && !uploadsOpen;
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-ink select-none">
@@ -202,17 +203,17 @@ export function CameraScreen({ slug }: { slug: string }) {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={cam.flip}
-            disabled={cam.state.kind !== "live" || !cam.canSwitch || !!review}
-            className="glass grid size-11 place-items-center rounded-full disabled:opacity-35"
-            aria-label="Ganti kamera depan/belakang"
-          >
-            <SwitchCamera className="size-5" aria-hidden />
-          </button>
+          <span className="size-11" aria-hidden />
         </div>
       </div>
+
+      {tryOut && (
+        <p className="glass relative z-10 mx-4 rounded-2xl px-4 py-2 text-center text-xs leading-relaxed text-white/85" role="status">
+          {event?.event_status === "upcoming"
+            ? "Mode coba: silakan jepret, tapi foto baru bisa dikirim saat acara dimulai."
+            : "Unggahan sudah ditutup panitia. Kamera tetap bisa dicoba, tapi foto tidak bisa dikirim."}
+        </p>
+      )}
 
       {/* Centre: states other than a live viewfinder */}
       <div className="relative z-10 flex flex-1 items-center justify-center px-6">
@@ -222,39 +223,23 @@ export function CameraScreen({ slug }: { slug: string }) {
               <RefreshCw className="size-4" aria-hidden /> Coba lagi
             </button>
           </Panel>
-        ) : blocked && !review ? (
-          uploadsOpen ? (
-            <Panel title="Rol filmmu sudah habis!" body="Semua jepretanmu sudah terpakai. Lihat hasilnya dan kenangan peserta lain di galeri.">
-              <Link href={`/event/${slug}/gallery`} className="btn btn-primary">
-                <Images className="size-4" aria-hidden /> Buka galeri
-              </Link>
-              <Link href={`/event/${slug}/my-photos`} className="btn btn-ghost">
-                Foto saya
-              </Link>
-            </Panel>
-          ) : (
-            <Panel
-              title={event?.event_status === "upcoming" ? "Kamera belum dibuka" : "Unggahan ditutup"}
-              body={
-                event?.event_status === "upcoming"
-                  ? "Panitia akan membuka kamera saat acara dimulai. Simpan halaman ini dan kembali nanti."
-                  : "Panitia sedang menutup unggahan. Terima kasih sudah ikut mengabadikan momen!"
-              }
-            >
-              <Link href={`/event/${slug}/gallery`} className="btn btn-primary">
-                <Images className="size-4" aria-hidden /> Buka galeri
-              </Link>
-            </Panel>
-          )
+        ) : quotaDone && !review ? (
+          <Panel title="Rol filmmu sudah habis!" body="Semua jepretanmu sudah terpakai. Lihat hasilnya dan kenangan peserta lain di galeri.">
+            <Link href={`/event/${slug}/gallery`} className="btn btn-primary">
+              <Images className="size-4" aria-hidden /> Buka galeri
+            </Link>
+            <Link href={`/event/${slug}/my-photos`} className="btn btn-ghost">
+              Foto saya
+            </Link>
+          </Panel>
         ) : review ? null : cam.state.kind === "idle" ? (
           <Panel title="Siap memotret?" body="Kami akan meminta izin kamera. Tidak ada mikrofon, tidak ada lokasi.">
             <button type="button" className="btn btn-primary min-h-14 px-7 text-base" onClick={() => void cam.start()}>
               <Camera className="size-5" aria-hidden /> Buka kamera
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => galleryInput.current?.click()}>
-              <ImagePlus className="size-4" aria-hidden /> Pilih dari galeri
-            </button>
           </Panel>
+        ) : cam.state.kind === "covered" ? (
+          <p className="text-center text-sm text-white/45">Ketuk ikon ganti kamera untuk membuka kamera lagi.</p>
         ) : cam.state.kind === "starting" ? (
           <Loader2 className="size-8 animate-spin text-white/80" aria-label="Membuka kamera" />
         ) : cam.state.kind === "error" ? (
@@ -264,11 +249,12 @@ export function CameraScreen({ slug }: { slug: string }) {
                 <RefreshCw className="size-4" aria-hidden /> Coba lagi
               </button>
             )}
-            <button type="button" className="btn btn-ghost" onClick={() => nativeCameraInput.current?.click()}>
+            <button
+              type="button"
+              className="btn btn-ghost [@media(pointer:fine)]:hidden"
+              onClick={() => nativeCameraInput.current?.click()}
+            >
               <Camera className="size-4" aria-hidden /> Kamera bawaan HP
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => galleryInput.current?.click()}>
-              <ImagePlus className="size-4" aria-hidden /> Pilih dari galeri
             </button>
           </Panel>
         ) : null}
@@ -291,8 +277,8 @@ export function CameraScreen({ slug }: { slug: string }) {
             <button type="button" className="btn glass min-h-14 flex-1 text-base" onClick={() => setReview(null)}>
               <RefreshCw className="size-5" aria-hidden /> Ulangi
             </button>
-            <button type="button" className="btn btn-primary min-h-14 flex-1 text-base" onClick={confirm}>
-              Kirim foto
+            <button type="button" className="btn btn-primary min-h-14 flex-1 text-base" onClick={confirm} disabled={!uploadsOpen}>
+              {uploadsOpen ? "Kirim foto" : "Belum bisa dikirim"}
             </button>
           </div>
         ) : (
@@ -322,18 +308,17 @@ export function CameraScreen({ slug }: { slug: string }) {
 
             <button
               type="button"
-              onClick={() => galleryInput.current?.click()}
-              disabled={!!blocked || processing}
-              className="glass grid size-12 place-items-center justify-self-end rounded-xl disabled:opacity-35"
-              aria-label="Kirim dari galeri"
+              onClick={() => void cam.flip()}
+              disabled={cam.state.kind !== "live" && cam.state.kind !== "covered"}
+              className="glass grid size-12 place-items-center justify-self-end rounded-full disabled:opacity-35"
+              aria-label="Ganti kamera depan/belakang"
             >
-              <ImagePlus className="size-5" aria-hidden />
+              <SwitchCamera className="size-5" aria-hidden />
             </button>
           </div>
         )}
       </div>
 
-      <input ref={galleryInput} type="file" accept="image/*" className="hidden" onChange={pickFile} />
       <input ref={nativeCameraInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={pickFile} />
     </div>
   );
