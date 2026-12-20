@@ -58,15 +58,16 @@ function draw(source: CanvasImageSource, sw: number, sh: number, edge: number, m
   return canvas;
 }
 
-function release(canvas: HTMLCanvasElement) {
+export function release(canvas: HTMLCanvasElement) {
   // iOS Safari keeps canvas memory until the backing store is shrunk.
   canvas.width = 0;
   canvas.height = 0;
 }
 
-async function process(source: CanvasImageSource, sw: number, sh: number, mirror = false): Promise<ProcessedImage> {
-  const main = draw(source, sw, sh, MAX_EDGE, mirror);
-  const thumbCanvas = draw(source, sw, sh, THUMB_EDGE, mirror);
+/** Encodes a finished picture: the full image within the size target, plus a small thumbnail. */
+export async function encodePicture(canvas: HTMLCanvasElement): Promise<ProcessedImage> {
+  const main = draw(canvas, canvas.width, canvas.height, MAX_EDGE, false);
+  const thumbCanvas = draw(canvas, canvas.width, canvas.height, THUMB_EDGE, false);
   try {
     const blob = await encodeWithinTarget((q) => canvasToJpeg(main, q));
     const thumb = await canvasToJpeg(thumbCanvas, 0.72);
@@ -77,20 +78,20 @@ async function process(source: CanvasImageSource, sw: number, sh: number, mirror
   }
 }
 
-/** Grabs the current frame of a playing <video>. */
-export function captureFrame(video: HTMLVideoElement, mirror: boolean) {
+/** Snapshots the current frame of a playing <video> into a canvas (mirrored for the front camera). */
+export function grabFrame(video: HTMLVideoElement, mirror: boolean) {
   if (!video.videoWidth || !video.videoHeight) throw new Error("no_frame");
-  return process(video, video.videoWidth, video.videoHeight, mirror);
+  return draw(video, video.videoWidth, video.videoHeight, MAX_EDGE, mirror);
 }
 
-/** Decodes a picked file (honouring EXIF orientation) and processes it like a capture. */
-export async function processFile(file: File): Promise<ProcessedImage> {
+/** Decodes a picked file (honouring EXIF orientation) into a canvas. */
+export async function fileToCanvas(file: File): Promise<HTMLCanvasElement> {
   if (!file.type.startsWith("image/") && !/\.(heic|heif)$/i.test(file.name)) throw new Error("not_image");
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
       try {
-        return await process(bitmap, bitmap.width, bitmap.height);
+        return draw(bitmap, bitmap.width, bitmap.height, MAX_EDGE, false);
       } finally {
         bitmap.close();
       }
@@ -104,7 +105,7 @@ export async function processFile(file: File): Promise<ProcessedImage> {
     img.decoding = "async";
     img.src = url;
     await img.decode();
-    return await process(img, img.naturalWidth, img.naturalHeight);
+    return draw(img, img.naturalWidth, img.naturalHeight, MAX_EDGE, false);
   } finally {
     URL.revokeObjectURL(url);
   }

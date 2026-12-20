@@ -116,13 +116,13 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
 
   /** Opens a camera and goes live. Errors are returned, not shown, so the caller decides whether to fall back. */
   const open = useCallback(
-    async (wanted: Facing, strict: boolean): Promise<"ok" | "superseded" | { error: unknown }> => {
+    async (wanted: Facing, strict: boolean, deviceId?: string): Promise<"ok" | "superseded" | { error: unknown }> => {
       stop();
       const id = attempt.current;
       const constraints: MediaStreamConstraints = {
         audio: false,
         video: {
-          facingMode: strict ? { exact: wanted } : { ideal: wanted },
+          ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: strict ? { exact: wanted } : { ideal: wanted } }),
           width: { ideal: 1920 },
           height: { ideal: 1080 },
         },
@@ -215,6 +215,22 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
     if (typeof back === "object") setState({ kind: "error", reason: classify(back.error) });
   }, [open, start, stop]);
 
+  /** Opens exactly this camera (front or back). Resolves false if it is not available; state stays as the result left it. */
+  const switchTo = useCallback(
+    async (wanted: Facing) => {
+      coveredRef.current = false;
+      const current = streamRef.current?.getVideoTracks()[0]?.getSettings().deviceId;
+      const r = await open(wanted, true);
+      if (r !== "ok" && typeof r !== "object") return false;
+      if (r === "ok") return true;
+      // Some devices do not label cameras as front/back: fall back to any other camera.
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      const other = devices.find((d) => d.kind === "videoinput" && d.deviceId && d.deviceId !== current);
+      return other ? (await open(wanted, true, other.deviceId)) === "ok" : false;
+    },
+    [open],
+  );
+
   // Release the camera while the tab is hidden; resume when it returns.
   useEffect(() => {
     const onVisibility = () => {
@@ -235,5 +251,15 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
     };
   }, [start, stop]);
 
-  return { state, facing, start, stop, flip, hasStream: () => streamRef.current !== null };
+  return {
+    state,
+    facing,
+    start,
+    stop,
+    flip,
+    switchTo,
+    /** How many cameras the device has (known once one has been opened). Two or more allow dual shots. */
+    cameraCount: () => cameraCount.current,
+    facingNow: () => facingRef.current,
+  };
 }

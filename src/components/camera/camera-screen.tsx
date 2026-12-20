@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, ChevronLeft, Images, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronLeft, Images, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
 import Link from "next/link";
 import { use, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { browser } from "react-dom";
@@ -9,7 +9,8 @@ import { useGuest } from "@/components/event/use-guest";
 import { toast } from "@/components/ui/toast";
 import { BUCKET_PENDING } from "@/lib/config";
 import { api, ClientApiError } from "@/lib/client/api";
-import { captureFrame, processFile, type ProcessedImage } from "@/lib/client/image";
+import { encodePicture, fileToCanvas, grabFrame, release, type ProcessedImage } from "@/lib/client/image";
+import { composeMemory } from "@/lib/client/memory-frame";
 import { publicSupabase } from "@/lib/client/supabase";
 import { UploadQueue } from "@/lib/client/upload-queue";
 import type { PrepareUploadResponse } from "@/lib/types";
@@ -19,7 +20,26 @@ import { CAMERA_ERROR_TEXT, useCamera } from "./use-camera";
 interface Review {
   image: ProcessedImage;
   url: string;
+  /** The raw shots, kept so the guest can swap which one is big before sending. */
+  main: HTMLCanvasElement;
+  inset: HTMLCanvasElement | null;
+  swapped: boolean;
+  at: Date;
 }
+
+/** Resolves once the video has painted a fresh frame (or after a short timeout where that is not observable). */
+function nextFrame(video: HTMLVideoElement) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 500);
+    video.requestVideoFrameCallback?.(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/** Time for the newly opened camera to settle its exposure and focus before the second shot. */
+const SECOND_SHOT_DELAY_MS = 900;
 
 export function CameraScreen({ slug }: { slug: string }) {
   use(browser("Camera, guest session and uploads exist only in the browser."));
@@ -29,6 +49,7 @@ export function CameraScreen({ slug }: { slug: string }) {
   const cam = useCamera(videoRef);
   const [review, setReview] = useState<Review | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [secondShot, setSecondShot] = useState(false);
   const [flash, setFlash] = useState(0);
   const nativeCameraInput = useRef<HTMLInputElement>(null);
 
@@ -99,6 +120,16 @@ export function CameraScreen({ slug }: { slug: string }) {
     return () => URL.revokeObjectURL(review.url);
   }, [review]);
 
+  // Free the raw shots once this capture is sent or retaken (a swap keeps the same shots).
+  const shotMain = review?.main;
+  const shotInset = review?.inset;
+  useEffect(() => {
+    return () => {
+      if (shotMain) release(shotMain);
+      if (shotInset) release(shotInset);
+    };
+  }, [shotMain, shotInset]);
+
   if (!session) return null; // useGuest is redirecting to join
 
   const event = me?.event;
@@ -109,17 +140,70 @@ export function CameraScreen({ slug }: { slug: string }) {
   const canShoot = cam.state.kind === "live" && !review && !processing && (remaining ?? 0) > 0;
   const lastThumb = items.at(-1)?.preview ?? me?.photos[0]?.thumbUrl ?? null;
 
+  /** Bakes the shots into the watermarked memory picture and shows it for review. */
+  async function showReview(main: HTMLCanvasElement, inset: HTMLCanvasElement | null, at: Date, swapped = false) {
+    const [big, small] = swapped && inset ? [inset, main] : [main, inset];
+    const composed = await composeMemory(big, small, { name: session?.displayName ?? "", at });
+    try {
+      const image = await encodePicture(composed);
+      setReview({ image, url: URL.createObjectURL(image.blob), main, inset, swapped, at });
+    } finally {
+      release(composed);
+    }
+  }
+
+  /**
+   * One tap, two cameras: the camera in view shoots first, then the other one (if the device has
+   * two) shoots a moment later. The back camera becomes the big picture and the selfie the inset.
+   */
   async function shoot() {
     const video = videoRef.current;
     if (!canShoot || !video) return;
     setFlash((f) => f + 1);
     navigator.vibrate?.(12);
     setProcessing(true);
+    const at = new Date();
+    const firstFacing = cam.facingNow();
+    let first: HTMLCanvasElement | null = null;
+    let second: HTMLCanvasElement | null = null;
     try {
-      const image = await captureFrame(video, cam.facing === "user");
-      setReview({ image, url: URL.createObjectURL(image.blob) });
+      first = grabFrame(video, firstFacing === "user");
+      if (cam.cameraCount() > 1) {
+        const other = firstFacing === "user" ? "environment" : "user";
+        setSecondShot(true);
+        if (await cam.switchTo(other)) {
+          await new Promise((r) => setTimeout(r, SECOND_SHOT_DELAY_MS));
+          await nextFrame(video);
+          setFlash((f) => f + 1);
+          navigator.vibrate?.(12);
+          try {
+            second = grabFrame(video, other === "user");
+          } catch {
+            second = null; // keep the first shot on its own
+          }
+        }
+        setSecondShot(false);
+        void cam.start(firstFacing); // back to where the guest was aiming
+      }
+      const [main, inset] = second && firstFacing === "user" ? [second, first] : [first, second];
+      await showReview(main, inset, at);
     } catch {
+      if (first) release(first);
+      if (second) release(second);
       toast.error("Gagal mengambil gambar. Coba lagi.");
+    } finally {
+      setSecondShot(false);
+      setProcessing(false);
+    }
+  }
+
+  async function swapShots() {
+    if (!review?.inset || processing) return;
+    setProcessing(true);
+    try {
+      await showReview(review.main, review.inset, review.at, !review.swapped);
+    } catch {
+      toast.error("Gagal menukar foto. Coba lagi.");
     } finally {
       setProcessing(false);
     }
@@ -132,8 +216,7 @@ export function CameraScreen({ slug }: { slug: string }) {
     if ((remaining ?? 0) <= 0) return;
     setProcessing(true);
     try {
-      const image = await processFile(file);
-      setReview({ image, url: URL.createObjectURL(image.blob) });
+      await showReview(await fileToCanvas(file), null, new Date());
     } catch {
       toast.error("File ini tidak bisa dibaca sebagai foto. Pilih foto JPEG/PNG/HEIC lain.");
     } finally {
@@ -203,7 +286,19 @@ export function CameraScreen({ slug }: { slug: string }) {
             )}
           </div>
 
-          <span className="size-11" aria-hidden />
+          {review?.inset ? (
+            <button
+              type="button"
+              onClick={() => void swapShots()}
+              disabled={processing}
+              className="glass grid size-11 place-items-center rounded-full disabled:opacity-35"
+              aria-label="Tukar foto besar dan kecil"
+            >
+              <ArrowLeftRight className="size-5" aria-hidden />
+            </button>
+          ) : (
+            <span className="size-11" aria-hidden />
+          )}
         </div>
       </div>
 
@@ -258,10 +353,16 @@ export function CameraScreen({ slug }: { slug: string }) {
             </button>
           </Panel>
         ) : null}
-        {processing && (
-          <div className="absolute inset-0 grid place-items-center bg-ink/40">
-            <Loader2 className="size-8 animate-spin" aria-label="Memproses foto" />
-          </div>
+        {secondShot ? (
+          <p className="glass absolute top-4 rounded-full px-5 py-2 text-sm font-bold" role="status">
+            Tahan… kamera satunya juga memotret!
+          </p>
+        ) : (
+          processing && (
+            <div className="absolute inset-0 grid place-items-center bg-ink/40">
+              <Loader2 className="size-8 animate-spin" aria-label="Memproses foto" />
+            </div>
+          )
         )}
       </div>
 
