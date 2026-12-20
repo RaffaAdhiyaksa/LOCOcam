@@ -14,6 +14,14 @@ import { Masonry } from "./masonry";
 
 const POLL_MS = 30_000;
 const CLOSED_POLL_MS = 60_000;
+/**
+ * Every approved photo is broadcast to every open gallery. Refetching on each
+ * one would turn a busy event into (uploads × viewers) API calls, so
+ * broadcast-driven refreshes are coalesced: at most one per viewer per
+ * interval, spread with jitter so viewers do not all call at the same moment.
+ */
+const BROADCAST_MIN_INTERVAL_MS = 15_000;
+const BROADCAST_JITTER_MS = 3_000;
 const dateFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "full", timeStyle: "short" });
 
 /** Newest page first, then anything older we already had; drops removed photos. */
@@ -108,6 +116,34 @@ export function Gallery({ slug }: { slug: string }) {
   // Realtime: the server broadcasts only ids of approved/removed photos; we refetch through the gated API.
   useEffect(() => {
     if (!isOpen) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stale = false; // a change arrived while the page was hidden
+    let lastRefresh = Date.now();
+    let removedSoFar: string[] = [];
+
+    const flush = () => {
+      timer = null;
+      if (document.hidden) {
+        stale = true;
+        return;
+      }
+      lastRefresh = Date.now();
+      const removed = removedSoFar;
+      removedSoFar = [];
+      refresh(removed);
+    };
+    const schedule = () => {
+      if (timer) return;
+      const wait = Math.max(0, lastRefresh + BROADCAST_MIN_INTERVAL_MS - Date.now());
+      timer = setTimeout(flush, wait + Math.random() * BROADCAST_JITTER_MS);
+    };
+    const onVisible = () => {
+      if (!document.hidden && stale) {
+        stale = false;
+        schedule();
+      }
+    };
+
     const client = publicSupabase();
     const channel = client
       .channel(galleryChannel(slug))
@@ -115,20 +151,31 @@ export function Gallery({ slug }: { slug: string }) {
         const removed = Array.isArray(payload?.removed)
           ? (payload.removed as unknown[]).filter((x): x is string => typeof x === "string")
           : [];
-        if (removed.length) setPhotos((list) => list.filter((p) => !removed.includes(p.id)));
-        refresh(removed);
+        if (removed.length) {
+          setPhotos((list) => list.filter((p) => !removed.includes(p.id)));
+          removedSoFar.push(...removed);
+        }
+        schedule();
       })
       .subscribe((status) => setLive(status === "SUBSCRIBED"));
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
       void client.removeChannel(channel);
     };
   }, [isOpen, slug, refresh]);
 
-  // Fallback polling whenever the realtime channel is not connected.
+  // Fallback polling whenever the realtime channel is not connected (paused while the page is hidden).
   useEffect(() => {
     if (!isOpen || live) return;
-    const t = setInterval(() => refresh(), POLL_MS);
-    return () => clearInterval(t);
+    const t = setInterval(() => !document.hidden && refresh(), POLL_MS);
+    const onVisible = () => !document.hidden && refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [isOpen, live, refresh]);
 
   // Infinite scroll.
