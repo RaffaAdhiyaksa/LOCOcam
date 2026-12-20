@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftRight, Camera, ChevronLeft, Images, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
+import { ArrowLeftRight, Camera, ChevronLeft, Images, Layers, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
 import Link from "next/link";
 import { use, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { browser } from "react-dom";
@@ -27,6 +27,24 @@ interface Review {
   at: Date;
 }
 
+type ShotMode = "bereal" | "normal";
+const MODE_KEY = "insight-camera-mode";
+
+/** The guest's own last choice, or null if they never picked one. This screen renders in the browser only. */
+function readSavedMode(): ShotMode | null {
+  try {
+    const v = localStorage.getItem(MODE_KEY);
+    return v === "bereal" || v === "normal" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const MODE_TEXT: Record<ShotMode, string> = {
+  bereal: "Foto depan + belakang dalam satu momen",
+  normal: "Ambil satu foto dari kamera aktif",
+};
+
 /** Resolves once the video has painted a fresh frame (or after a short timeout where that is not observable). */
 function nextFrame(video: HTMLVideoElement) {
   return new Promise<void>((resolve) => {
@@ -50,6 +68,7 @@ export function CameraScreen({ slug }: { slug: string }) {
   const [review, setReview] = useState<Review | null>(null);
   const [processing, setProcessing] = useState(false);
   const [secondShot, setSecondShot] = useState(false);
+  const [savedMode, setSavedMode] = useState<ShotMode | null>(readSavedMode);
   const [flash, setFlash] = useState(0);
   const nativeCameraInput = useRef<HTMLInputElement>(null);
 
@@ -80,10 +99,15 @@ export function CameraScreen({ slug }: { slug: string }) {
             if (error) throw new ClientApiError("storage", "Foto gagal terunggah. Periksa koneksimu.", 0);
           },
           complete: async (photoId) => {
-            await api(`/api/events/${slug}/uploads/${photoId}/complete`, { method: "POST", token: session?.token });
+            await api(`/api/events/${slug}/uploads/${photoId}/complete`, {
+              method: "POST",
+              token: session?.token,
+            });
           },
         },
-        { onRemove: (item) => item.preview && URL.revokeObjectURL(item.preview) },
+        {
+          onRemove: (item) => item.preview && URL.revokeObjectURL(item.preview),
+        },
       ),
   );
 
@@ -140,13 +164,37 @@ export function CameraScreen({ slug }: { slug: string }) {
   const canShoot = cam.state.kind === "live" && !review && !processing && (remaining ?? 0) > 0;
   const lastThumb = items.at(-1)?.preview ?? me?.photos[0]?.thumbUrl ?? null;
 
+  // The number of cameras is only known once one has been opened; until then the saved choice stands.
+  const cameraKnown = cam.state.kind === "live" || cam.state.kind === "covered";
+  const dualCapable = cam.cameraCount() > 1;
+  const mode: ShotMode = cameraKnown && !dualCapable ? "normal" : (savedMode ?? "bereal");
+
+  function chooseMode(next: ShotMode) {
+    setSavedMode(next);
+    try {
+      localStorage.setItem(MODE_KEY, next);
+    } catch {
+      // storage blocked: the choice still applies for this visit
+    }
+  }
+
   /** Bakes the shots into the watermarked memory picture and shows it for review. */
   async function showReview(main: HTMLCanvasElement, inset: HTMLCanvasElement | null, at: Date, swapped = false) {
     const [big, small] = swapped && inset ? [inset, main] : [main, inset];
-    const composed = await composeMemory(big, small, { name: session?.displayName ?? "", at });
+    const composed = await composeMemory(big, small, {
+      name: session?.displayName ?? "",
+      at,
+    });
     try {
       const image = await encodePicture(composed);
-      setReview({ image, url: URL.createObjectURL(image.blob), main, inset, swapped, at });
+      setReview({
+        image,
+        url: URL.createObjectURL(image.blob),
+        main,
+        inset,
+        swapped,
+        at,
+      });
     } finally {
       release(composed);
     }
@@ -168,7 +216,7 @@ export function CameraScreen({ slug }: { slug: string }) {
     let second: HTMLCanvasElement | null = null;
     try {
       first = grabFrame(video, firstFacing === "user");
-      if (cam.cameraCount() > 1) {
+      if (mode === "bereal" && cam.cameraCount() > 1) {
         const other = firstFacing === "user" ? "environment" : "user";
         setSecondShot(true);
         if (await cam.switchTo(other)) {
@@ -280,7 +328,9 @@ export function CameraScreen({ slug }: { slug: string }) {
               <span className="skeleton h-5 w-16 rounded" />
             ) : (
               <>
-                <span className="display text-2xl text-festival tabular-nums">{String(remaining).padStart(2, "0")}</span>
+                <span className="display text-2xl text-festival tabular-nums">
+                  {String(remaining).padStart(2, "0")}
+                </span>
                 <span className="eyebrow text-white/70">/ {max} tersisa</span>
               </>
             )}
@@ -303,7 +353,10 @@ export function CameraScreen({ slug }: { slug: string }) {
       </div>
 
       {tryOut && (
-        <p className="glass relative z-10 mx-4 rounded-2xl px-4 py-2 text-center text-xs leading-relaxed text-white/85" role="status">
+        <p
+          className="glass relative z-10 mx-4 rounded-2xl px-4 py-2 text-center text-xs leading-relaxed text-white/85"
+          role="status"
+        >
           {event?.event_status === "upcoming"
             ? "Mode coba: silakan jepret, tapi foto baru bisa dikirim saat acara dimulai."
             : "Unggahan sudah ditutup panitia. Kamera tetap bisa dicoba, tapi foto tidak bisa dikirim."}
@@ -319,7 +372,10 @@ export function CameraScreen({ slug }: { slug: string }) {
             </button>
           </Panel>
         ) : quotaDone && !review ? (
-          <Panel title="Rol filmmu sudah habis!" body="Semua jepretanmu sudah terpakai. Lihat hasilnya dan kenangan peserta lain di galeri.">
+          <Panel
+            title="Rol filmmu sudah habis!"
+            body="Semua jepretanmu sudah terpakai. Lihat hasilnya dan kenangan peserta lain di galeri."
+          >
             <Link href={`/event/${slug}/gallery`} className="btn btn-primary">
               <Images className="size-4" aria-hidden /> Buka galeri
             </Link>
@@ -378,49 +434,96 @@ export function CameraScreen({ slug }: { slug: string }) {
             <button type="button" className="btn glass min-h-14 flex-1 text-base" onClick={() => setReview(null)}>
               <RefreshCw className="size-5" aria-hidden /> Ulangi
             </button>
-            <button type="button" className="btn btn-primary min-h-14 flex-1 text-base" onClick={confirm} disabled={!uploadsOpen}>
+            <button
+              type="button"
+              className="btn btn-primary min-h-14 flex-1 text-base"
+              onClick={confirm}
+              disabled={!uploadsOpen}
+            >
               {uploadsOpen ? "Kirim foto" : "Belum bisa dikirim"}
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center px-6 pt-2 pb-6">
-            <Link
-              href={`/event/${slug}/my-photos`}
-              className="glass size-12 justify-self-start overflow-hidden rounded-xl"
-              aria-label="Foto saya"
-            >
-              {lastThumb ? (
-                // eslint-disable-next-line @next/next/no-img-element -- signed or local URL
-                <img src={lastThumb} alt="" className="size-full object-cover" />
-              ) : (
-                <Images className="m-auto mt-3 size-5 text-white/70" aria-hidden />
-              )}
-            </Link>
+          <>
+            {cameraKnown && (
+              <div className="flex flex-col items-center gap-1.5 px-4 pt-1">
+                <div role="radiogroup" aria-label="Mode foto" className="glass flex rounded-full p-1">
+                  {(["bereal", "normal"] as const).map((m) => {
+                    const disabled = m === "bereal" && !dualCapable;
+                    const active = mode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={disabled || processing}
+                        onClick={() => chooseMode(m)}
+                        className={`inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-bold transition-colors disabled:opacity-40 ${
+                          active ? "bg-festival text-ink" : "text-white/80 hover:text-white"
+                        }`}
+                      >
+                        {m === "bereal" ? (
+                          <Layers className="size-4" aria-hidden />
+                        ) : (
+                          <Camera className="size-4" aria-hidden />
+                        )}
+                        {m === "bereal" ? "Mode BeReal" : "Mode Biasa"}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-center text-xs text-white/65" aria-live="polite">
+                  {dualCapable ? MODE_TEXT[mode] : "Perangkat ini hanya punya satu kamera, jadi memakai Mode Biasa."}
+                </p>
+              </div>
+            )}
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center px-6 pt-2 pb-6">
+              <Link
+                href={`/event/${slug}/my-photos`}
+                className="glass size-12 justify-self-start overflow-hidden rounded-xl"
+                aria-label="Foto saya"
+              >
+                {lastThumb ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- signed or local URL
+                  <img src={lastThumb} alt="" className="size-full object-cover" />
+                ) : (
+                  <Images className="m-auto mt-3 size-5 text-white/70" aria-hidden />
+                )}
+              </Link>
 
-            <button
-              type="button"
-              onClick={() => void shoot()}
-              disabled={!canShoot}
-              aria-label="Ambil foto"
-              className="group relative grid size-20 place-items-center rounded-full border-4 border-white/90 transition-transform active:scale-90 disabled:opacity-40"
-            >
-              <span className="size-[3.9rem] rounded-full bg-festival transition-transform group-active:scale-90" />
-            </button>
+              <button
+                type="button"
+                onClick={() => void shoot()}
+                disabled={!canShoot}
+                aria-label="Ambil foto"
+                className="group relative grid size-20 place-items-center rounded-full border-4 border-white/90 transition-transform active:scale-90 disabled:opacity-40"
+              >
+                <span className="size-[3.9rem] rounded-full bg-festival transition-transform group-active:scale-90" />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => void cam.flip()}
-              disabled={cam.state.kind !== "live" && cam.state.kind !== "covered"}
-              className="glass grid size-12 place-items-center justify-self-end rounded-full disabled:opacity-35"
-              aria-label="Ganti kamera depan/belakang"
-            >
-              <SwitchCamera className="size-5" aria-hidden />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => void cam.flip()}
+                disabled={cam.state.kind !== "live" && cam.state.kind !== "covered"}
+                className="glass grid size-12 place-items-center justify-self-end rounded-full disabled:opacity-35"
+                aria-label="Ganti kamera depan/belakang"
+              >
+                <SwitchCamera className="size-5" aria-hidden />
+              </button>
+            </div>
+          </>
         )}
       </div>
 
-      <input ref={nativeCameraInput} type="file" accept="image/*" capture="environment" className="hidden" onChange={pickFile} />
+      <input
+        ref={nativeCameraInput}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={pickFile}
+      />
     </div>
   );
 }

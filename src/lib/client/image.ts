@@ -3,10 +3,10 @@
  * EXIF metadata (location, device), which the PRD asks for.
  */
 
-export const MAX_EDGE = 1920;
-export const THUMB_EDGE = 480;
-export const TARGET_BYTES = 500 * 1024;
-const QUALITY_LADDER = [0.86, 0.8, 0.74, 0.68, 0.62];
+export const MAX_EDGE = 1600;
+export const THUMB_EDGE = 400;
+export const TARGET_BYTES = 300 * 1024;
+const QUALITY_LADDER = [0.82, 0.76, 0.7, 0.64, 0.58];
 
 export interface ProcessedImage {
   blob: Blob;
@@ -70,7 +70,7 @@ export async function encodePicture(canvas: HTMLCanvasElement): Promise<Processe
   const thumbCanvas = draw(canvas, canvas.width, canvas.height, THUMB_EDGE, false);
   try {
     const blob = await encodeWithinTarget((q) => canvasToJpeg(main, q));
-    const thumb = await canvasToJpeg(thumbCanvas, 0.72);
+    const thumb = await canvasToJpeg(thumbCanvas, 0.7);
     return { blob, thumb, width: main.width, height: main.height, capturedAt: new Date().toISOString() };
   } finally {
     release(main);

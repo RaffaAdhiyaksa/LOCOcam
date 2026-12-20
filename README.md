@@ -16,7 +16,7 @@ Browser ──► Next.js Route Handlers (Vercel) ──► Supabase Postgres (f
 
 **Alur unggah** (lihat `src/app/api/events/[slug]/uploads`):
 
-1. Browser memotret → kompres ke JPEG ≤1920 px (target 300–500 KB) + thumbnail 480 px. EXIF ikut terhapus.
+1. Browser memotret (Mode BeReal: kamera belakang + depan digabung jadi satu foto; Mode Biasa: satu kamera), menambah watermark acara, lalu mengompres ke JPEG ≤1600 px (target ±300 KB) + thumbnail 400 px. EXIF ikut terhapus.
 2. `POST /uploads` → `reserve_photo()` mengunci baris tamu, mengecek jatah & status acara, lalu mencatat reservasi `uploading`. Idempoten per *capture key*.
 3. Server menerbitkan 2 signed upload URL (foto + thumbnail) untuk path UUID itu saja.
 4. Browser mengunggah langsung ke bucket privat `insight-pending`.
@@ -85,7 +85,7 @@ Kamera butuh HTTPS di ponsel. Untuk mencoba di HP sebelum deploy, pakai preview 
 
 | Sumber daya | Batas (cek ulang dokumentasi resmi sebelum acara) | Yang dilakukan aplikasi |
 |---|---|---|
-| Supabase Storage | 1 GB | Kompresi wajib; ≈0,44 MB per foto (asli + thumbnail). 10 foto × 200 tamu ≈ 880 MB. Dashboard menampilkan meter pemakaian dan peringatan ≥70%. Turunkan jatah di Pengaturan bila perlu. |
+| Supabase Storage | 1 GB | Kompresi wajib; ≈0,33 MB per foto (asli ±300 KB + thumbnail ±30 KB). Jatah default 5 foto/tamu → ±600 tamu muat di 1 GB (10 foto → ±300 tamu). Dashboard menampilkan meter pemakaian dan peringatan ≥70%. Turunkan jatah di Pengaturan bila perlu. |
 | Supabase egress | 5 GB uncached + 5 GB cached | Grid galeri hanya memuat thumbnail (~40 KB). Foto penuh hanya dimuat di lightbox/unduhan. Bucket publik melewati CDN (cache 1 hari, di-*purge* saat foto ditarik). |
 | Supabase project | Dijeda setelah ±1 minggu tanpa aktivitas | Buka dashboard Supabase H-1 dan pastikan project aktif. |
 | Vercel Hobby | Kuota fungsi bulanan | Gambar tidak pernah lewat fungsi Vercel. API hanya JSON kecil. |

@@ -43,7 +43,7 @@ describe("fitWithin", () => {
 
 describe("encodeWithinTarget", () => {
   it("stops at the first quality under the target", async () => {
-    const sizes: Record<number, number> = { 0.86: 900, 0.8: 450, 0.74: 300 };
+    const sizes: Record<number, number> = { 0.82: 900, 0.76: 450, 0.7: 300 };
     const encode = vi.fn(async (q: number) => new Blob(["x".repeat(sizes[q] ?? 100)]));
     const blob = await encodeWithinTarget(encode, 500);
     expect(blob.size).toBe(450);
@@ -51,7 +51,7 @@ describe("encodeWithinTarget", () => {
   });
   it("returns the smallest attempt when nothing fits", async () => {
     const blob = await encodeWithinTarget(async (q) => new Blob(["x".repeat(Math.round(q * 1000))]), 10);
-    expect(blob.size).toBe(620);
+    expect(blob.size).toBe(580);
   });
 });
 

@@ -30,7 +30,7 @@ create table if not exists public.events (
   reveal_mode           text not null default 'live'
                           check (reveal_mode in ('live', 'after_event', 'scheduled')),
   reveal_at             timestamptz,
-  max_photos_per_guest  integer not null default 10 check (max_photos_per_guest between 1 and 100),
+  max_photos_per_guest  integer not null default 5 check (max_photos_per_guest between 1 and 100),
   -- The storage buckets hard-cap objects at 5 MB, so the setting cannot exceed it.
   max_upload_size_mb    integer not null default 5 check (max_upload_size_mb between 1 and 5),
   moderation_enabled    boolean not null default true,
