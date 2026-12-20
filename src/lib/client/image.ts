@@ -1,0 +1,111 @@
+/**
+ * Client-side image processing. Re-encoding through a canvas also drops all
+ * EXIF metadata (location, device), which the PRD asks for.
+ */
+
+export const MAX_EDGE = 1920;
+export const THUMB_EDGE = 480;
+export const TARGET_BYTES = 500 * 1024;
+const QUALITY_LADDER = [0.86, 0.8, 0.74, 0.68, 0.62];
+
+export interface ProcessedImage {
+  blob: Blob;
+  thumb: Blob;
+  width: number;
+  height: number;
+  capturedAt: string;
+}
+
+/** Scales (w, h) down so the longest edge is at most `max`, preserving aspect ratio. Never upscales. */
+export function fitWithin(width: number, height: number, max: number) {
+  const scale = Math.min(1, max / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/** Picks the first quality whose output fits the target, or the smallest one tried. */
+export async function encodeWithinTarget(
+  encode: (quality: number) => Promise<Blob>,
+  target = TARGET_BYTES,
+): Promise<Blob> {
+  let best: Blob | null = null;
+  for (const q of QUALITY_LADDER) {
+    const blob = await encode(q);
+    if (!best || blob.size < best.size) best = blob;
+    if (blob.size <= target) return blob;
+  }
+  return best!;
+}
+
+function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode_failed"))), "image/jpeg", quality),
+  );
+}
+
+function draw(source: CanvasImageSource, sw: number, sh: number, edge: number, mirror: boolean) {
+  const { width, height } = fitWithin(sw, sh, edge);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas_unavailable");
+  ctx.imageSmoothingQuality = "high";
+  if (mirror) {
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvas;
+}
+
+function release(canvas: HTMLCanvasElement) {
+  // iOS Safari keeps canvas memory until the backing store is shrunk.
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+async function process(source: CanvasImageSource, sw: number, sh: number, mirror = false): Promise<ProcessedImage> {
+  const main = draw(source, sw, sh, MAX_EDGE, mirror);
+  const thumbCanvas = draw(source, sw, sh, THUMB_EDGE, mirror);
+  try {
+    const blob = await encodeWithinTarget((q) => canvasToJpeg(main, q));
+    const thumb = await canvasToJpeg(thumbCanvas, 0.72);
+    return { blob, thumb, width: main.width, height: main.height, capturedAt: new Date().toISOString() };
+  } finally {
+    release(main);
+    release(thumbCanvas);
+  }
+}
+
+/** Grabs the current frame of a playing <video>. */
+export function captureFrame(video: HTMLVideoElement, mirror: boolean) {
+  if (!video.videoWidth || !video.videoHeight) throw new Error("no_frame");
+  return process(video, video.videoWidth, video.videoHeight, mirror);
+}
+
+/** Decodes a picked file (honouring EXIF orientation) and processes it like a capture. */
+export async function processFile(file: File): Promise<ProcessedImage> {
+  if (!file.type.startsWith("image/") && !/\.(heic|heif)$/i.test(file.name)) throw new Error("not_image");
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      try {
+        return await process(bitmap, bitmap.width, bitmap.height);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // fall back to <img> decoding (older Safari, some HEIC paths)
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+    await img.decode();
+    return await process(img, img.naturalWidth, img.naturalHeight);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
