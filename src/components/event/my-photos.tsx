@@ -46,9 +46,7 @@ export function MyPhotos({ slug }: { slug: string }) {
         <span className="text-sm text-white/60">{session.displayName}</span>
       </header>
 
-      <h1 className="display text-6xl">
-        Foto <span className="text-festival">saya</span>
-      </h1>
+      <h1 className="display text-6xl">Foto saya</h1>
       {me && (
         <p className="mt-3 text-white/70">
           {me.used} dari {me.event.max_photos_per_guest} jepretan terpakai. Foto berlabel <strong>Tayang</strong> sudah ada di galeri bersama.

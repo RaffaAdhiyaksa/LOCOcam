@@ -9,11 +9,11 @@ const STEPS = [
   { title: "Scan & masukkan nama", body: "Tanpa aplikasi, tanpa akun. Cukup nama yang akan tampil di foto kamu." },
   {
     title: "Potret dari sudut pandangmu",
-    body: "Seperti kamera sekali pakai: jumlah jepretan terbatas, jadi pilih momen terbaikmu.",
+    body: "Mode BeReal memotret depan dan belakang sekaligus, Mode Biasa satu kamera. Jatahnya terbatas, jadi pilih momen terbaikmu.",
   },
   {
     title: "Temukan kenangan bersama",
-    body: "Setelah dikurasi panitia, foto masuk ke album bersama yang bisa dilihat dan diunduh semua peserta.",
+    body: "Fotomu masuk ke album bersama yang bisa dilihat dan diunduh semua peserta.",
   },
 ];
 
@@ -67,7 +67,7 @@ export function HowToJoin() {
       >
         <div className="p-6">
           <div className="flex items-start justify-between gap-4">
-            <p className="eyebrow pt-3 text-hotpink">Cara ikut</p>
+            <p className="eyebrow pt-3 text-white/55">Cara ikut</p>
             <button
               type="button"
               onClick={dismiss}

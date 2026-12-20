@@ -9,9 +9,7 @@ export default function AdminLoginPage() {
     <div className="pt-safe grid min-h-dvh place-items-center px-5">
       <main className="w-full max-w-sm">
         <Wordmark />
-        <h1 className="display mt-8 text-5xl">
-          Panel <span className="text-festival">panitia</span>
-        </h1>
+        <h1 className="display mt-8 text-5xl">Panel panitia</h1>
         <p className="mt-2 text-sm text-white/60">Akun admin dibuat oleh pengelola. Tidak ada pendaftaran publik.</p>
         <LoginForm />
       </main>

@@ -9,7 +9,7 @@ import { useGuest } from "@/components/event/use-guest";
 import { toast } from "@/components/ui/toast";
 import { BUCKET_PENDING } from "@/lib/config";
 import { api, ClientApiError } from "@/lib/client/api";
-import { encodePicture, fileToCanvas, grabFrame, release, type ProcessedImage } from "@/lib/client/image";
+import { encodePicture, fileToCanvas, grabFrame, nextFrame, release, type ProcessedImage } from "@/lib/client/image";
 import { composeMemory } from "@/lib/client/memory-frame";
 import { publicSupabase } from "@/lib/client/supabase";
 import { UploadQueue } from "@/lib/client/upload-queue";
@@ -44,17 +44,6 @@ const MODE_TEXT: Record<ShotMode, string> = {
   bereal: "Foto depan + belakang dalam satu momen",
   normal: "Ambil satu foto dari kamera aktif",
 };
-
-/** Resolves once the video has painted a fresh frame (or after a short timeout where that is not observable). */
-function nextFrame(video: HTMLVideoElement) {
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, 500);
-    video.requestVideoFrameCallback?.(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
 
 /** Time for the newly opened camera to settle its exposure and focus before the second shot. */
 const SECOND_SHOT_DELAY_MS = 900;
@@ -215,7 +204,7 @@ export function CameraScreen({ slug }: { slug: string }) {
     let first: HTMLCanvasElement | null = null;
     let second: HTMLCanvasElement | null = null;
     try {
-      first = grabFrame(video, firstFacing === "user");
+      first = await grabFrame(video, firstFacing === "user");
       if (mode === "bereal" && cam.cameraCount() > 1) {
         const other = firstFacing === "user" ? "environment" : "user";
         setSecondShot(true);
@@ -225,7 +214,7 @@ export function CameraScreen({ slug }: { slug: string }) {
           setFlash((f) => f + 1);
           navigator.vibrate?.(12);
           try {
-            second = grabFrame(video, other === "user");
+            second = await grabFrame(video, other === "user");
           } catch {
             second = null; // keep the first shot on its own
           }
@@ -328,10 +317,8 @@ export function CameraScreen({ slug }: { slug: string }) {
               <span className="skeleton h-5 w-16 rounded" />
             ) : (
               <>
-                <span className="display text-2xl text-festival tabular-nums">
-                  {String(remaining).padStart(2, "0")}
-                </span>
-                <span className="eyebrow text-white/70">/ {max} tersisa</span>
+                <span className="display text-2xl text-festival tabular-nums">{remaining}</span>
+                <span className="text-xs font-medium text-white/75">dari {max} foto tersisa</span>
               </>
             )}
           </div>
@@ -474,7 +461,7 @@ export function CameraScreen({ slug }: { slug: string }) {
                   })}
                 </div>
                 <p className="text-center text-xs text-white/65" aria-live="polite">
-                  {dualCapable ? MODE_TEXT[mode] : "Perangkat ini hanya punya satu kamera, jadi memakai Mode Biasa."}
+                  {dualCapable ? MODE_TEXT[mode] : "Hanya ada satu kamera, jadi pakai Mode Biasa."}
                 </p>
               </div>
             )}
@@ -497,9 +484,9 @@ export function CameraScreen({ slug }: { slug: string }) {
                 onClick={() => void shoot()}
                 disabled={!canShoot}
                 aria-label="Ambil foto"
-                className="group relative grid size-20 place-items-center rounded-full border-4 border-white/90 transition-transform active:scale-90 disabled:opacity-40"
+                className="group relative grid size-20 place-items-center rounded-full border-4 border-white/90 transition-transform active:scale-90 disabled:border-white/30"
               >
-                <span className="size-[3.9rem] rounded-full bg-festival transition-transform group-active:scale-90" />
+                <span className="size-[3.9rem] rounded-full bg-festival transition-transform group-active:scale-90 group-disabled:bg-white/15" />
               </button>
 
               <button

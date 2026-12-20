@@ -178,7 +178,7 @@ export function PageTitle({ eyebrow, title, children }: { eyebrow: string; title
   return (
     <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <p className="eyebrow text-electric">{eyebrow}</p>
+        <p className="eyebrow text-white/50">{eyebrow}</p>
         <h1 className="display mt-2 text-5xl sm:text-6xl">{title}</h1>
       </div>
       {children}

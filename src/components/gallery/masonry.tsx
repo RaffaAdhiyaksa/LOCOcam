@@ -29,7 +29,7 @@ export function Masonry({ photos, onOpen }: { photos: GalleryPhoto[]; onOpen: (i
   photos.forEach((photo, index) => {
     const shortest = heights.indexOf(Math.min(...heights));
     columns[shortest].push({ photo, index });
-    heights[shortest] += photo.height / photo.width + 0.12; // + caption/gap allowance
+    heights[shortest] += photo.height / photo.width + 0.04; // + gap allowance
   });
 
   return (
@@ -41,7 +41,7 @@ export function Masonry({ photos, onOpen }: { photos: GalleryPhoto[]; onOpen: (i
               <button
                 type="button"
                 onClick={() => onOpen(index)}
-                className="group relative block w-full overflow-hidden rounded-xl bg-white/5 text-left"
+                className="group relative block w-full overflow-hidden rounded-lg bg-white/5 text-left"
                 aria-label={`Buka foto oleh ${photo.guestName}`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized storage thumbnail */}
@@ -54,9 +54,6 @@ export function Masonry({ photos, onOpen }: { photos: GalleryPhoto[]; onOpen: (i
                   height={photo.height}
                   className="h-auto w-full transition-transform duration-500 group-hover:scale-[1.03]"
                 />
-                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/80 to-transparent px-2.5 pt-6 pb-2 text-xs font-semibold">
-                  {photo.guestName}
-                </span>
               </button>
             </li>
           ))}

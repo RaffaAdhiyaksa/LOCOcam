@@ -155,21 +155,10 @@ export function Gallery({ slug }: { slug: string }) {
         <Link href={`/event/${slug}`} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-white/80 hover:text-white">
           <ChevronLeft className="size-4" aria-hidden /> Beranda
         </Link>
-        {isOpen && (
-          <span className="inline-flex items-center gap-2 text-xs text-white/60" title={live ? "Terhubung langsung" : "Memperbarui berkala"}>
-            <span className={`size-2 rounded-full ${live ? "bg-electric" : "bg-white/40"}`} />
-            {live ? "Live" : "Auto-refresh"}
-          </span>
-        )}
       </header>
 
       <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
-        <div>
-          <p className="eyebrow text-electric">INSIGHT MEMORY</p>
-          <h1 className="display mt-2 text-6xl sm:text-7xl">
-            Album <span className="text-festival">bersama</span>
-          </h1>
-        </div>
+        <h1 className="display text-6xl sm:text-7xl">Album bersama</h1>
         {isOpen && firstLoaded && (
           <p className="text-sm text-white/60 tabular-nums">{Math.max(photos.length, event?.approved_count ?? 0).toLocaleString("id-ID")} kenangan</p>
         )}
@@ -186,7 +175,7 @@ export function Gallery({ slug }: { slug: string }) {
       ) : photos.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-white/20 p-10 text-center">
           <p className="text-lg font-bold">Belum ada foto yang tayang.</p>
-          <p className="mt-1 text-sm text-white/60">Foto muncul di sini setelah dikurasi panitia — halaman ini memperbarui sendiri.</p>
+          <p className="mt-1 text-sm text-white/60">Foto baru muncul di sini dengan sendirinya.</p>
           {event.uploads_open && (
             <Link href={`/event/${slug}/camera`} className="btn btn-primary mt-6">
               <Camera className="size-4" aria-hidden /> Jadi yang pertama

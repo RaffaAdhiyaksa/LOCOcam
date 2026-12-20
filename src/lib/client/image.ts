@@ -78,10 +78,49 @@ export async function encodePicture(canvas: HTMLCanvasElement): Promise<Processe
   }
 }
 
-/** Snapshots the current frame of a playing <video> into a canvas (mirrored for the front camera). */
-export function grabFrame(video: HTMLVideoElement, mirror: boolean) {
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Resolves on the video's next painted frame, or after `ms` where that cannot be observed. */
+export function nextFrame(video: HTMLVideoElement, ms = 500) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    video.requestVideoFrameCallback?.(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/** Average brightness (0–255) of a canvas, sampled on a tiny copy. */
+function brightness(canvas: HTMLCanvasElement) {
+  const probe = document.createElement("canvas");
+  probe.width = 16;
+  probe.height = 16;
+  const ctx = probe.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return 255;
+  ctx.drawImage(canvas, 0, 0, 16, 16);
+  const px = ctx.getImageData(0, 0, 16, 16).data;
+  let sum = 0;
+  for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+  release(probe);
+  return sum / (px.length / 4) / 3;
+}
+
+/**
+ * Snapshots the current frame of a playing <video> into a canvas (mirrored for the front camera).
+ * A camera that has just started (or switched) can hand out empty black frames for a moment,
+ * which would upload as a black photo: wait for real picture data and retry briefly on pure black.
+ */
+export async function grabFrame(video: HTMLVideoElement, mirror: boolean) {
+  for (let i = 0; i < 20 && (video.readyState < 2 || !video.videoWidth); i++) await wait(100);
   if (!video.videoWidth || !video.videoHeight) throw new Error("no_frame");
-  return draw(video, video.videoWidth, video.videoHeight, MAX_EDGE, mirror);
+  let canvas = draw(video, video.videoWidth, video.videoHeight, MAX_EDGE, mirror);
+  for (let attempt = 0; attempt < 6 && brightness(canvas) < 6; attempt++) {
+    await nextFrame(video, 250);
+    release(canvas);
+    canvas = draw(video, video.videoWidth, video.videoHeight, MAX_EDGE, mirror);
+  }
+  return canvas;
 }
 
 /** Decodes a picked file (honouring EXIF orientation) into a canvas. */

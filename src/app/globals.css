@@ -65,10 +65,11 @@
     text-transform: uppercase;
   }
 
+  /* Small label above content; quiet, never the focal point. */
   .eyebrow {
-    font-size: 0.6875rem;
-    font-weight: 700;
-    letter-spacing: 0.22em;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
 
@@ -102,6 +103,12 @@
   .btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  /* A dimmed yellow reads as muddy brown on purple: disabled primary turns neutral instead. */
+  .btn-primary:disabled {
+    opacity: 1;
+    background: rgb(255 255 255 / 0.1);
+    color: rgb(255 255 255 / 0.45);
   }
   .btn-primary {
     background: var(--color-festival);
@@ -172,9 +179,6 @@
 .logo-glow {
   animation: logo-glow 6s ease-in-out infinite;
 }
-.twinkle {
-  animation: twinkle 2.8s ease-in-out infinite;
-}
 
 @keyframes logo-float {
   0%, 100% { transform: translateY(0); }
@@ -187,10 +191,6 @@
 @keyframes logo-glow {
   0%, 100% { opacity: 0.45; transform: scale(0.92); }
   50% { opacity: 0.8; transform: scale(1.05); }
-}
-@keyframes twinkle {
-  0%, 100% { opacity: 0.25; transform: scale(0.7) rotate(0deg); }
-  50% { opacity: 1; transform: scale(1.1) rotate(45deg); }
 }
 
 @keyframes shimmer {

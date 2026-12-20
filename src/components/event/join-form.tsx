@@ -49,10 +49,7 @@ export function JoinForm({ slug }: { slug: string }) {
   if (existing) {
     return (
       <section className="mt-10">
-        <p className="eyebrow text-electric">Selamat datang kembali</p>
-        <h1 className="display mt-3 text-6xl">
-          Halo, <span className="text-festival">{existing.displayName}</span>
-        </h1>
+        <h1 className="display text-6xl break-words">Halo, {existing.displayName}</h1>
         <p className="mt-4 leading-relaxed text-white/70">Sesi kamu masih tersimpan di perangkat ini. Sisa jepretanmu tetap terhitung.</p>
         <div className="mt-8 flex flex-col gap-3">
           <Link href={camera} className="btn btn-primary min-h-14 text-base">
@@ -79,10 +76,7 @@ export function JoinForm({ slug }: { slug: string }) {
 
   return (
     <form onSubmit={submit} className="mt-10" noValidate>
-      <p className="eyebrow text-electric">Langkah 1 dari 2</p>
-      <h1 className="display mt-3 text-6xl">
-        Siapa <span className="text-festival">namamu?</span>
-      </h1>
+      <h1 className="display text-6xl">Siapa namamu?</h1>
       <p className="mt-3 text-white/70">Nama ini tampil bersama setiap foto yang kamu kirim.</p>
 
       <label htmlFor="displayName" className="mt-8 block text-sm font-semibold">
@@ -109,10 +103,10 @@ export function JoinForm({ slug }: { slug: string }) {
         <h2 id="privacy-title" className="text-sm font-bold">
           Sebelum mulai
         </h2>
-        <ul className="mt-3 space-y-2 text-sm leading-relaxed text-white/75">
-          <li>Foto yang kamu kirim ditinjau panitia dan dapat tampil di album bersama, yang bisa dilihat serta diunduh peserta lain.</li>
-          <li>Kami hanya meminta akses kamera. Tidak ada mikrofon, tidak ada lokasi; data lokasi di foto dihapus otomatis.</li>
-          <li>Kamu bisa menghapus fotomu sendiri kapan saja di halaman &ldquo;Foto saya&rdquo;, atau meminta panitia menghapusnya.</li>
+        <ul className="mt-3 list-disc space-y-1.5 pl-4 text-sm leading-relaxed text-white/75 marker:text-white/40">
+          <li>Foto yang kamu kirim tampil di album bersama dan bisa diunduh peserta lain.</li>
+          <li>Hanya kamera yang dipakai. Tanpa mikrofon, tanpa lokasi.</li>
+          <li>Fotomu bisa kamu hapus sendiri di &ldquo;Foto saya&rdquo;.</li>
         </ul>
         <label className="mt-4 flex min-h-11 cursor-pointer items-start gap-3 text-sm font-semibold">
           <input
