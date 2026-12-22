@@ -33,7 +33,7 @@ export function LoginForm() {
         await api("/api/admin/event", { token: data.session.access_token });
       } catch (err) {
         if (err instanceof ClientApiError && err.code === "forbidden") {
-          await auth.signOut();
+          await auth.signOut({ scope: "local" });
           setError("Akun ini tidak memiliki akses admin.");
           return;
         }

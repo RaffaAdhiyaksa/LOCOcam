@@ -5,6 +5,9 @@ import type { ModerationAction, ModerationResult } from "@/lib/types";
 
 const ACTIONS: ModerationAction[] = ["approve", "reject", "delete"];
 
+/** Photos handled at once: a full page finishes quickly without flooding storage during the event. */
+const CONCURRENCY = 5;
+
 /** Approve / reject / delete one or many photos. Each photo succeeds or fails on its own. */
 export const POST = route(async (req) => {
   const { userId } = await requireAdmin(req);
@@ -22,8 +25,7 @@ export const POST = route(async (req) => {
   const added: string[] = [];
   const removed: string[] = [];
 
-  // Sequential: each photo involves storage moves, and bulk sizes are small.
-  for (const id of new Set(ids as string[])) {
+  const moderate = async (id: string) => {
     try {
       const photo = await loadPhoto(id);
       if (photo.event_id !== event.id) throw new ApiError("photo_not_found");
@@ -43,7 +45,13 @@ export const POST = route(async (req) => {
       if (!(e instanceof ApiError)) console.error("[moderate]", id, e);
       results.push({ id, ok: false, error: message });
     }
-  }
+  };
+
+  const queue = [...new Set(ids as string[])];
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) await moderate(id);
+  };
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 
   await broadcastGallery(event.slug, { added, removed });
   return json({ results });

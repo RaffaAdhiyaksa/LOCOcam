@@ -3,18 +3,14 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeftRight, Camera, ChevronLeft, Images, Layers, Loader2, RefreshCw, SwitchCamera } from "lucide-react";
 import Link from "next/link";
-import { use, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
+import { use, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { browser } from "react-dom";
 import { useGuest } from "@/components/event/use-guest";
 import { toast } from "@/components/ui/toast";
-import { BUCKET_PENDING } from "@/lib/config";
-import { api, ClientApiError } from "@/lib/client/api";
+import { guestUploads } from "@/lib/client/guest-uploads";
 import { encodePicture, fileToCanvas, grabFrame, nextFrame, release, type ProcessedImage } from "@/lib/client/image";
-import { composeMemory } from "@/lib/client/memory-frame";
-import { publicSupabase } from "@/lib/client/supabase";
-import { UploadQueue } from "@/lib/client/upload-queue";
-import type { PrepareUploadResponse } from "@/lib/types";
-import { UploadTray } from "./upload-tray";
+import { composeMemory, preloadFrame } from "@/lib/client/memory-frame";
+import { UploadTray, useUploads } from "./upload-tray";
 import { CAMERA_ERROR_TEXT, useCamera } from "./use-camera";
 
 interface Review {
@@ -47,6 +43,7 @@ const MODE_TEXT: Record<ShotMode, string> = {
 
 /** Time for the newly opened camera to settle its exposure and focus before the second shot. */
 const SECOND_SHOT_DELAY_MS = 900;
+const SECOND_CAMERA_LIMIT_MS = 8000;
 
 export function CameraScreen({ slug }: { slug: string }) {
   use(browser("Camera, guest session and uploads exist only in the browser."));
@@ -61,49 +58,16 @@ export function CameraScreen({ slug }: { slug: string }) {
   const [flash, setFlash] = useState(0);
   const nativeCameraInput = useRef<HTMLInputElement>(null);
 
-  const [queue] = useState(
-    () =>
-      new UploadQueue(
-        {
-          prepare: (key, image) =>
-            api<PrepareUploadResponse>(`/api/events/${slug}/uploads`, {
-              token: session?.token,
-              body: {
-                idempotencyKey: key,
-                fileSize: image.blob.size,
-                thumbSize: image.thumb.size,
-                width: image.width,
-                height: image.height,
-                capturedAt: image.capturedAt,
-              },
-            }),
-          upload: async (target, blob) => {
-            const { error } = await publicSupabase()
-              .storage.from(BUCKET_PENDING)
-              .uploadToSignedUrl(target.path, target.token, blob, {
-                contentType: "image/jpeg",
-                cacheControl: "86400",
-                upsert: true,
-              });
-            if (error) throw new ClientApiError("storage", "Foto gagal terunggah. Periksa koneksimu.", 0);
-          },
-          complete: async (photoId) => {
-            await api(`/api/events/${slug}/uploads/${photoId}/complete`, {
-              method: "POST",
-              token: session?.token,
-            });
-          },
-        },
-        {
-          onRemove: (item) => item.preview && URL.revokeObjectURL(item.preview),
-        },
-      ),
-  );
-
+  const queue = session ? guestUploads(slug, session) : null;
   useEffect(() => {
-    const offDone = queue.on("done", () => {
+    if (!queue) return;
+    const offDone = queue.on("done", (item) => {
       // Count the verified photo right away; the reload reconciles with the server.
-      setMe((m) => ({ ...m, used: m.used + 1 }));
+      setMe((m) => ({
+        ...m,
+        used: m.used + 1,
+        photos: [{ id: item.key, status: "pending", capturedAt: item.image.capturedAt, thumbUrl: null }, ...m.photos],
+      }));
       void reload();
     });
     const offAuth = queue.on("authLost", authLost);
@@ -112,21 +76,9 @@ export function CameraScreen({ slug }: { slug: string }) {
       offAuth();
     };
   }, [queue, setMe, reload, authLost]);
-  const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
+  const items = useUploads(queue);
 
-  // Never lose captures silently: warn before leaving mid-upload, retry when back online.
-  useEffect(() => {
-    const beforeUnload = (e: BeforeUnloadEvent) => {
-      if (queue.busy) e.preventDefault();
-    };
-    const online = () => queue.retryAllFailed();
-    window.addEventListener("beforeunload", beforeUnload);
-    window.addEventListener("online", online);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      window.removeEventListener("online", online);
-    };
-  }, [queue]);
+  useEffect(preloadFrame, []);
 
   useEffect(() => {
     if (!review) return;
@@ -143,11 +95,14 @@ export function CameraScreen({ slug }: { slug: string }) {
     };
   }, [shotMain, shotInset]);
 
-  if (!session) return null; // useGuest is redirecting to join
+  if (!session || !queue) return null; // useGuest is redirecting to join
 
   const event = me?.event;
   const max = event?.max_photos_per_guest ?? 0;
-  const remaining = me ? Math.max(0, max - me.used - queue.pendingCount) : null;
+  // `used` also counts slots reserved for uploads in progress, which are this queue's own captures:
+  // count those once, or the last shots would seem used up while they are still being sent.
+  const reserved = me ? me.used - me.photos.length : 0;
+  const remaining = me ? Math.max(0, max - me.photos.length - Math.max(reserved, queue.pendingCount)) : null;
   const uploadsOpen = event?.uploads_open ?? false;
   // Before the event (or after uploads close) the camera still works as a try-out; only sending is locked.
   const canShoot = cam.state.kind === "live" && !review && !processing && (remaining ?? 0) > 0;
@@ -208,7 +163,9 @@ export function CameraScreen({ slug }: { slug: string }) {
       if (mode === "bereal" && cam.cameraCount() > 1) {
         const other = firstFacing === "user" ? "environment" : "user";
         setSecondShot(true);
-        if (await cam.switchTo(other)) {
+        // Some phones never answer when the second camera is opened: keep the first shot instead of waiting forever.
+        const gaveUp = new Promise<false>((r) => setTimeout(() => r(false), SECOND_CAMERA_LIMIT_MS));
+        if (await Promise.race([cam.switchTo(other), gaveUp])) {
           await new Promise((r) => setTimeout(r, SECOND_SHOT_DELAY_MS));
           await nextFrame(video);
           setFlash((f) => f + 1);
@@ -262,7 +219,7 @@ export function CameraScreen({ slug }: { slug: string }) {
   }
 
   function confirm() {
-    if (!review || !uploadsOpen) return;
+    if (!review || !uploadsOpen || !queue) return;
     queue.add(review.image, URL.createObjectURL(review.image.thumb));
     setReview(null); // effect cleanup revokes the review URL
   }

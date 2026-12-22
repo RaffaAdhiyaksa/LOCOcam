@@ -49,6 +49,9 @@ const CONFIRM: Record<ModerationAction, { title: (n: number) => string; body: st
   },
 };
 
+const REFRESH_MS = 20_000;
+/** A full page of photos takes several storage moves each. */
+const MODERATE_TIMEOUT_MS = 120_000;
 const DONE: Record<ModerationAction, string> = { approve: "disetujui", reject: "ditolak", delete: "dihapus" };
 const timeFmt = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -62,7 +65,7 @@ export function PhotoModeration() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [preview, setPreview] = useState<number | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const [pending, setPending] = useState<{ action: ModerationAction; ids: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -83,6 +86,19 @@ export function PhotoModeration() {
   const { data, error, reload: load } = useRemote(`photos:${tab}:${page}:${search}:${guestFilter ?? ""}`, fetchList);
 
   const photos = data?.photos ?? [];
+  // Kept by id: a refresh that shifts the list must never swap the photo about to be judged.
+  const previewIndex = photos.findIndex((p) => p.id === previewId);
+  const preview = previewIndex < 0 ? null : previewIndex;
+  const setPreview = (index: number | null) => setPreviewId(index === null ? null : (photos[index]?.id ?? null));
+
+  // New photos show up by themselves while nobody is in the middle of a decision.
+  const idle = selected.size === 0 && previewId === null && !pending && !busy;
+  useEffect(() => {
+    if (!idle) return;
+    const t = setInterval(() => !document.hidden && void load(), REFRESH_MS);
+    return () => clearInterval(t);
+  }, [idle, load]);
+
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   function changePage(next: number) {
@@ -105,6 +121,7 @@ export function PhotoModeration() {
     try {
       const { results } = await request<{ results: ModerationResult[] }>("/api/admin/photos/moderate", {
         body: { action: pending.action, ids: pending.ids },
+        timeoutMs: MODERATE_TIMEOUT_MS,
       });
       const failed = results.filter((r) => !r.ok);
       const ok = results.length - failed.length;

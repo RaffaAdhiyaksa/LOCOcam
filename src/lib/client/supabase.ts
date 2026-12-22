@@ -1,5 +1,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { publicEnv } from "@/lib/config";
+import { fetchWithin } from "./api";
+
+/** Generous enough for a ~300 KB photo on a very slow connection; past this a retry is the better bet. */
+const UPLOAD_TIMEOUT_MS = 60_000;
 
 let publicClient: SupabaseClient | null = null;
 let adminClient: SupabaseClient | null = null;
@@ -13,6 +17,7 @@ export function publicSupabase(): SupabaseClient {
   if (!publicClient) {
     const { url, anonKey } = publicEnv();
     publicClient = createClient(url, anonKey, {
+      global: { fetch: (input, init) => fetchWithin(UPLOAD_TIMEOUT_MS, input, init, (res) => res) },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
   }

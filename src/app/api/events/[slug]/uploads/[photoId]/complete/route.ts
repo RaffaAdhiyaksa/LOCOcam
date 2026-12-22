@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { requireGuest } from "@/lib/server/auth";
 import { ApiError, dbError, isUuid, json, route } from "@/lib/server/http";
 import { broadcastGallery, deletePhotoAsGuest, setPhotoStatus, type PhotoRow } from "@/lib/server/photos";
@@ -35,13 +36,16 @@ export const POST = route(async (req, ctx: RouteContext<"/api/events/[slug]/uplo
   if (settings.error) throw dbError(settings.error);
 
   if (!settings.data.moderation_enabled && photo.status === "pending") {
-    try {
-      await setPhotoStatus(photo, "approved", null);
-      await broadcastGallery(slug, { added: [photo.id] });
-      return json({ photoId: photo.id, status: "approved" });
-    } catch (e) {
-      // The upload itself is verified; it simply waits for manual moderation.
-      console.error("[upload] auto-approve failed", e);
+    // Every step tolerates a repeat, so a passing storage or database hiccup is worth a second try.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await setPhotoStatus(photo, "approved", null);
+        after(() => broadcastGallery(slug, { added: [photo.id] }));
+        return json({ photoId: photo.id, status: "approved" });
+      } catch (e) {
+        // The upload itself is verified; at worst it waits for manual moderation.
+        console.error("[upload] auto-approve failed", attempt, e);
+      }
     }
   }
   return json({ photoId: photo.id, status: photo.status });

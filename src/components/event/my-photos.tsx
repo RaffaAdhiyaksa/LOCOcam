@@ -2,12 +2,14 @@
 
 import { Camera, ChevronLeft, ImageOff, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { browser } from "react-dom";
+import { UploadTray, useUploads } from "@/components/camera/upload-tray";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { toast } from "@/components/ui/toast";
 import { api, ClientApiError, errorMessage } from "@/lib/client/api";
+import { guestUploads } from "@/lib/client/guest-uploads";
 import type { GuestPhoto } from "@/lib/types";
 import { useGuest } from "./use-guest";
 
@@ -18,6 +20,18 @@ export function MyPhotos({ slug }: { slug: string }) {
   const { session, me, setMe, error, reload, authLost } = useGuest(slug);
   const [target, setTarget] = useState<GuestPhoto | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const queue = session ? guestUploads(slug, session) : null;
+  const uploads = useUploads(queue);
+  useEffect(() => {
+    if (!queue) return;
+    const offDone = queue.on("done", () => void reload());
+    const offAuth = queue.on("authLost", authLost);
+    return () => {
+      offDone();
+      offAuth();
+    };
+  }, [queue, reload, authLost]);
 
   async function remove() {
     if (!target || !session) return;
@@ -35,7 +49,7 @@ export function MyPhotos({ slug }: { slug: string }) {
     }
   }
 
-  if (!session) return null;
+  if (!session || !queue) return null;
 
   return (
     <>
@@ -51,6 +65,12 @@ export function MyPhotos({ slug }: { slug: string }) {
         <p className="mt-3 text-white/70">
           {me.used} dari {me.event.max_photos_per_guest} jepretan terpakai. Foto berlabel <strong>Tayang</strong> sudah ada di galeri bersama.
         </p>
+      )}
+
+      {uploads.length > 0 && (
+        <div className="mt-6">
+          <UploadTray items={uploads} queue={queue} />
+        </div>
       )}
 
       {error && !me ? (
@@ -97,7 +117,6 @@ export function MyPhotos({ slug }: { slug: string }) {
                   <Trash2 className="size-4" aria-hidden />
                 </button>
               </div>
-              <p className="absolute bottom-2 left-2 text-xs font-semibold text-white drop-shadow">{timeFmt.format(new Date(p.capturedAt))}</p>
             </li>
           ))}
         </ul>

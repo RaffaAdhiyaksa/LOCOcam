@@ -170,7 +170,10 @@ export function useCamera(videoRef: RefObject<HTMLVideoElement | null>) {
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
-        await video.play().catch(() => undefined); // muted + playsInline: allowed without a gesture
+        // Muted + playsInline: allowed without a gesture. iOS can leave play() pending until the first
+        // frame, so do not wait on it forever; grabFrame waits for real picture data anyway.
+        await Promise.race([video.play().catch(() => undefined), new Promise((r) => setTimeout(r, 3000))]);
+        if (id !== attempt.current) return "superseded";
       }
       setState({ kind: "live" });
       return "ok";

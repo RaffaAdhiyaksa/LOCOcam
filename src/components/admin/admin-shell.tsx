@@ -10,9 +10,15 @@ import { api, ClientApiError } from "@/lib/client/api";
 import { adminSupabase } from "@/lib/client/supabase";
 import { EVENT_SLUG } from "@/lib/config";
 
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  timeoutMs?: number;
+}
+
 interface AdminContextValue {
   email: string;
-  request: <T>(url: string, options?: { method?: string; body?: unknown }) => Promise<T>;
+  request: <T>(url: string, options?: RequestOptions) => Promise<T>;
   signOut: () => Promise<void>;
 }
 
@@ -45,12 +51,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
   });
 
   const signOut = useCallback(async () => {
-    await adminSupabase().auth.signOut();
+    // This device only: the default would also log out every other committee member on the same account.
+    await adminSupabase().auth.signOut({ scope: "local" });
     router.replace("/admin/login");
   }, [router]);
 
   const request = useCallback(
-    async <T,>(url: string, options: { method?: string; body?: unknown } = {}) => {
+    async <T,>(url: string, options: RequestOptions = {}) => {
       const { data } = await adminSupabase().auth.getSession();
       try {
         return await api<T>(url, { ...options, token: data.session?.access_token });

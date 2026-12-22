@@ -50,6 +50,11 @@ export async function requireAdmin(req: Request): Promise<{ userId: string }> {
 
   const db = serviceClient();
   const { data, error } = await db.auth.getUser(token);
+  // Only a rejected token ends the session; an Auth hiccup or rate limit must not sign the admin out.
+  if (error && (!error.status || error.status === 429 || error.status >= 500)) {
+    console.error("[auth] getUser", error);
+    throw new ApiError("server_error");
+  }
   if (error || !data.user || data.user.is_anonymous) throw new ApiError("admin_unauthorized");
 
   const role = await db.from("admin_roles").select("role").eq("user_id", data.user.id).maybeSingle();

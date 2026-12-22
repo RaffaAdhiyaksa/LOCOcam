@@ -58,14 +58,16 @@ export function photoUrl(photo: Pick<PhotoRow, "status">, path: string, signed: 
 
 async function relocate(objectPaths: string[], from: string, to: string) {
   const storage = serviceClient().storage;
-  for (const path of objectPaths) {
-    const { error } = await storage.from(from).move(path, path, { destinationBucket: to });
-    if (!error) continue;
-    const { data: alreadyThere } = await storage.from(to).exists(path);
-    if (alreadyThere) continue;
-    console.error("[storage] move", path, error);
-    throw new ApiError("storage_error");
-  }
+  await Promise.all(
+    objectPaths.map(async (path) => {
+      const { error } = await storage.from(from).move(path, path, { destinationBucket: to });
+      if (!error) return;
+      const { data: alreadyThere } = await storage.from(to).exists(path);
+      if (alreadyThere) return;
+      console.error("[storage] move", path, error);
+      throw new ApiError("storage_error");
+    }),
+  );
 }
 
 async function purgeApproved(objectPaths: string[]) {

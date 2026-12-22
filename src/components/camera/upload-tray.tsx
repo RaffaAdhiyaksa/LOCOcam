@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Loader2, RotateCcw, X } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import type { UploadItem, UploadQueue, UploadStatus } from "@/lib/client/upload-queue";
 
 const LABEL: Record<UploadStatus, string> = {
@@ -13,6 +14,15 @@ const LABEL: Record<UploadStatus, string> = {
   done: "Terkirim",
   failed: "Gagal",
 };
+
+const NONE: UploadItem[] = [];
+const noSubscription = () => () => undefined;
+
+/** The queue's captures, kept up to date. */
+export function useUploads(queue: UploadQueue | null): UploadItem[] {
+  const read = queue ? queue.getSnapshot : () => NONE;
+  return useSyncExternalStore(queue?.subscribe ?? noSubscription, read, read);
+}
 
 export function UploadTray({ items, queue }: { items: UploadItem[]; queue: UploadQueue }) {
   const visible = items.slice(-3);

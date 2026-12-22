@@ -75,7 +75,8 @@ Kamera butuh HTTPS di ponsel. Untuk mencoba di HP sebelum deploy, pakai preview 
 
 1. Push ke GitHub, lalu **Import Project** di Vercel.
 2. Isi keempat environment variable dari `.env.example`. `NEXT_PUBLIC_APP_URL` = domain produksi.
-3. Deploy. Buka `/admin/login` → **QR** → unduh PNG/SVG.
+3. `vercel.json` menaruh fungsi server di Singapura (`sin1`), satu wilayah dengan database. Jika project Supabase dipindah ke wilayah lain, ubah juga nilai ini: satu unggahan butuh ±10 query berurutan, jadi jarak server ke database sangat terasa.
+4. Deploy. Buka `/admin/login` → **QR** → unduh PNG/SVG.
 
 > Vercel Hobby ditujukan untuk penggunaan non-komersial. Acara himpunan mahasiswa tanpa tiket berbayar umumnya cocok, tapi cek ketentuan terbaru Vercel.
 
@@ -97,7 +98,7 @@ Kamera butuh HTTPS di ponsel. Untuk mencoba di HP sebelum deploy, pakai preview 
 ## Pengujian
 
 ```bash
-npm test            # 30 tes: skema SQL asli di Postgres (PGlite) + logika klien
+npm test            # 42 tes: skema SQL asli di Postgres (PGlite) + logika klien
 npm run typecheck
 npm run lint
 npm run build

@@ -1,14 +1,15 @@
 "use client";
 
-import { Camera, ChevronLeft, Hourglass, Loader2, RefreshCw } from "lucide-react";
+import { ArrowUp, Camera, ChevronLeft, Hourglass, Loader2, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { browser } from "react-dom";
 import { galleryChannel } from "@/lib/config";
+import { appendPage, fetchNewest, mergeNewest, type Album } from "@/lib/client/album";
 import { api, ClientApiError, errorMessage } from "@/lib/client/api";
 import { useRemote } from "@/lib/client/use-remote";
 import { publicSupabase } from "@/lib/client/supabase";
-import type { GalleryPage, GalleryPhoto, PublicEvent } from "@/lib/types";
+import type { GalleryPage, PublicEvent } from "@/lib/types";
 import { Lightbox } from "./lightbox";
 import { Masonry } from "./masonry";
 
@@ -24,31 +25,34 @@ const BROADCAST_MIN_INTERVAL_MS = 15_000;
 const BROADCAST_JITTER_MS = 3_000;
 const dateFmt = new Intl.DateTimeFormat("id-ID", { dateStyle: "full", timeStyle: "short" });
 
-/** Newest page first, then anything older we already had; drops removed photos. */
-export function mergeNewest(existing: GalleryPhoto[], newest: GalleryPhoto[], removed: string[] = []) {
-  const gone = new Set(removed);
-  const seen = new Set(newest.map((p) => p.id));
-  return [...newest, ...existing.filter((p) => !seen.has(p.id))].filter((p) => !gone.has(p.id));
-}
+/** Scrolled further than this, the guest is browsing: new photos wait instead of pushing the grid around. */
+const BROWSING_PX = 300;
 
 export function Gallery({ slug }: { slug: string }) {
   use(browser("Gallery data and realtime updates load in the browser."));
   const fetchEvent = useCallback(() => api<PublicEvent>(`/api/events/${slug}`), [slug]);
   const { data: event, error: eventError, reload: loadEvent } = useRemote(`event:${slug}`, fetchEvent);
-  const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [album, setAlbum] = useState<Album>({ photos: [], cursor: null });
+  const { cursor } = album;
   const [firstLoaded, setFirstLoaded] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // By id, not position: photos arriving on top must not swap the one being looked at.
+  const [openId, setOpenId] = useState<string | null>(null);
+  /** Newest photo that was on screen when the guest started browsing; anything newer waits behind a button. */
+  const [heldAt, setHeldAt] = useState<string | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const busyMore = useRef(false);
   const refreshing = useRef(false);
-  const photoCount = useRef(0);
+  const loaded = useRef<{ ids: Set<string>; first: string | null; open: boolean }>({ ids: new Set(), first: null, open: false });
   useEffect(() => {
-    photoCount.current = photos.length;
-  }, [photos.length]);
+    loaded.current = { ids: new Set(album.photos.map((p) => p.id)), first: album.photos[0]?.id ?? null, open: openId !== null };
+  }, [album.photos, openId]);
+
+  const waiting = heldAt === null ? 0 : Math.max(0, album.photos.findIndex((p) => p.id === heldAt));
+  const photos = useMemo(() => album.photos.slice(waiting), [album.photos, waiting]);
+  const openIndex = openId === null ? -1 : photos.findIndex((p) => p.id === openId);
 
   const isOpen = event?.gallery_open ?? false;
 
@@ -61,46 +65,49 @@ export function Gallery({ slug }: { slug: string }) {
     [loadEvent],
   );
 
-  /** Fetches the newest page and merges it in. Used for the first load, realtime and polling. */
-  const refresh = useCallback(
-    (removed: string[] = []) => {
-      if (refreshing.current) return;
-      refreshing.current = true;
-      const wasEmpty = photoCount.current === 0;
-      api<GalleryPage>(`/api/events/${slug}/gallery`)
-        .then((page) => {
-          setPhotos((list) => mergeNewest(list, page.photos, removed));
-          // Older pages continue from the cursor we already hold; only a fresh list takes the new one.
-          if (wasEmpty) setCursor(page.nextCursor);
-          setFirstLoaded(true);
-          setPageError(null);
-        }, handleGalleryError)
-        .finally(() => {
-          refreshing.current = false;
-        });
-    },
-    [slug, handleGalleryError],
+  const fetchPage = useCallback(
+    (from: string | null) => api<GalleryPage>(`/api/events/${slug}/gallery${from ? `?cursor=${encodeURIComponent(from)}` : ""}`),
+    [slug],
   );
+
+  /** Brings the top of the album up to date. Used for the first load, realtime and polling. */
+  const refresh = useCallback(() => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    fetchNewest(loaded.current.ids, fetchPage)
+      .then((fresh) => {
+        const { ids, first, open } = loaded.current;
+        const browsing = open || window.scrollY > BROWSING_PX;
+        setHeldAt((held) => (browsing ? (held !== null && ids.has(held) ? held : first) : null));
+        setAlbum((current) => mergeNewest(current, fresh));
+        setFirstLoaded(true);
+        setPageError(null);
+      }, handleGalleryError)
+      .finally(() => {
+        refreshing.current = false;
+      });
+  }, [fetchPage, handleGalleryError]);
 
   /** Appends the next page. Called from scroll and lightbox navigation, never from render. */
   const loadMore = useCallback(() => {
     if (!cursor || busyMore.current) return;
     busyMore.current = true;
     setLoadingMore(true);
-    api<GalleryPage>(`/api/events/${slug}/gallery?cursor=${encodeURIComponent(cursor)}`)
+    fetchPage(cursor)
       .then((page) => {
-        setPhotos((list) => {
-          const seen = new Set(list.map((p) => p.id));
-          return [...list, ...page.photos.filter((p) => !seen.has(p.id))];
-        });
-        setCursor(page.nextCursor);
+        setAlbum((current) => appendPage(current, cursor, page));
         setPageError(null);
       }, handleGalleryError)
       .finally(() => {
         busyMore.current = false;
         setLoadingMore(false);
       });
-  }, [cursor, slug, handleGalleryError]);
+  }, [cursor, fetchPage, handleGalleryError]);
+
+  function showWaiting() {
+    setHeldAt(null);
+    window.scrollTo({ top: 0 });
+  }
 
   // While closed, check periodically whether the reveal time has come.
   useEffect(() => {
@@ -117,20 +124,13 @@ export function Gallery({ slug }: { slug: string }) {
   useEffect(() => {
     if (!isOpen) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let stale = false; // a change arrived while the page was hidden
     let lastRefresh = Date.now();
-    let removedSoFar: string[] = [];
 
     const flush = () => {
       timer = null;
-      if (document.hidden) {
-        stale = true;
-        return;
-      }
+      if (document.hidden) return; // onVisible catches up
       lastRefresh = Date.now();
-      const removed = removedSoFar;
-      removedSoFar = [];
-      refresh(removed);
+      refresh();
     };
     const schedule = () => {
       if (timer) return;
@@ -138,10 +138,7 @@ export function Gallery({ slug }: { slug: string }) {
       timer = setTimeout(flush, wait + Math.random() * BROADCAST_JITTER_MS);
     };
     const onVisible = () => {
-      if (!document.hidden && stale) {
-        stale = false;
-        schedule();
-      }
+      if (!document.hidden) schedule();
     };
 
     const client = publicSupabase();
@@ -152,12 +149,15 @@ export function Gallery({ slug }: { slug: string }) {
           ? (payload.removed as unknown[]).filter((x): x is string => typeof x === "string")
           : [];
         if (removed.length) {
-          setPhotos((list) => list.filter((p) => !removed.includes(p.id)));
-          removedSoFar.push(...removed);
+          setAlbum((current) => ({ ...current, photos: current.photos.filter((p) => !removed.includes(p.id)) }));
         }
         schedule();
       })
-      .subscribe((status) => setLive(status === "SUBSCRIBED"));
+      .subscribe((status) => {
+        setLive(status === "SUBSCRIBED");
+        // Broadcasts are not replayed: whatever was sent while (re)connecting has to be fetched.
+        if (status === "SUBSCRIBED") schedule();
+      });
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       if (timer) clearTimeout(timer);
@@ -190,10 +190,10 @@ export function Gallery({ slug }: { slug: string }) {
   /** Opens/moves the lightbox, fetching more when browsing near the end of what is loaded. */
   const openAt = useCallback(
     (index: number | null) => {
-      setOpenIndex(index);
+      setOpenId(index === null ? null : (photos[index]?.id ?? null));
       if (index !== null && index >= photos.length - 3) loadMore();
     },
-    [photos.length, loadMore],
+    [photos, loadMore],
   );
 
   return (
@@ -207,7 +207,7 @@ export function Gallery({ slug }: { slug: string }) {
       <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
         <h1 className="display text-6xl sm:text-7xl">Album bersama</h1>
         {isOpen && firstLoaded && (
-          <p className="text-sm text-white/60 tabular-nums">{Math.max(photos.length, event?.approved_count ?? 0).toLocaleString("id-ID")} kenangan</p>
+          <p className="text-sm text-white/60 tabular-nums">{Math.max(album.photos.length, event?.approved_count ?? 0).toLocaleString("id-ID")} kenangan</p>
         )}
       </div>
 
@@ -231,6 +231,13 @@ export function Gallery({ slug }: { slug: string }) {
         </div>
       ) : (
         <>
+          {waiting > 0 && (
+            <div className="pt-safe pointer-events-none fixed inset-x-0 top-0 z-40 flex justify-center" role="status">
+              <button type="button" className="btn btn-primary pointer-events-auto mt-4 shadow-lg" onClick={showWaiting}>
+                <ArrowUp className="size-4" aria-hidden /> {waiting} foto baru
+              </button>
+            </div>
+          )}
           <Masonry photos={photos} onOpen={openAt} />
           <div ref={sentinel} className="h-px" />
           <div className="flex justify-center py-8">
@@ -247,7 +254,7 @@ export function Gallery({ slug }: { slug: string }) {
         </>
       )}
 
-      <Lightbox photos={photos} index={openIndex} onIndex={openAt} />
+      <Lightbox photos={photos} index={openIndex < 0 ? null : openIndex} onIndex={openAt} />
     </>
   );
 }

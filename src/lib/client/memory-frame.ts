@@ -11,6 +11,12 @@ const LOGO_URL = "/logo-hourglass.webp";
 const INK = "#12061f";
 const FESTIVAL = "#ffd34f";
 
+/** Decoration must not hold a photo hostage: on a stalled network the picture goes ahead without it. */
+const ASSET_WAIT_MS = 2500;
+function within<T>(work: Promise<T>, fallback: T): Promise<T> {
+  return Promise.race([work, new Promise<T>((r) => setTimeout(() => r(fallback), ASSET_WAIT_MS))]);
+}
+
 let logo: Promise<HTMLImageElement | null> | null = null;
 function loadLogo() {
   logo ??= new Promise((resolve) => {
@@ -30,10 +36,17 @@ async function fonts() {
   const css = getComputedStyle(document.documentElement);
   const display = css.getPropertyValue("--font-bricolage").trim() || "sans-serif";
   const body = css.getPropertyValue("--font-jakarta").trim() || "sans-serif";
-  await Promise.all([document.fonts.load(`800 40px ${display}`), document.fonts.load(`600 20px ${body}`)]).catch(
-    () => undefined,
+  await within<unknown>(
+    Promise.all([document.fonts.load(`800 40px ${display}`), document.fonts.load(`600 20px ${body}`)]).catch(() => undefined),
+    undefined,
   );
   return { display, body };
+}
+
+/** Fetches the logo and fonts ahead of the first shot. */
+export function preloadFrame() {
+  void loadLogo();
+  void fonts();
 }
 
 /** Draws `src` scaled to cover (dx, dy, dw, dh), cropping the overflow evenly. */
@@ -67,7 +80,7 @@ export async function composeMemory(
   inset: HTMLCanvasElement | null,
   info: { name: string; at: Date },
 ): Promise<HTMLCanvasElement> {
-  const [{ display, body }, logoImg] = await Promise.all([fonts(), loadLogo()]);
+  const [{ display, body }, logoImg] = await Promise.all([fonts(), within(loadLogo(), null)]);
 
   const landscape = main.width > main.height;
   const ratio = landscape ? 4 / 3 : 3 / 4;

@@ -1,5 +1,6 @@
 import type { PrepareUploadResponse } from "@/lib/types";
 import { ClientApiError } from "./api";
+import type { CaptureStore } from "./capture-store";
 import type { ProcessedImage } from "./image";
 
 export type UploadStatus = "queued" | "preparing" | "uploading" | "verifying" | "retrying" | "done" | "failed";
@@ -23,8 +24,13 @@ export interface UploadTransport {
 }
 
 export type QueueEvent = "done" | "authLost";
+type Listener = (item: UploadItem) => void;
 
 interface Hooks {
+  /** Keeps unsent captures on the device until the server has them. */
+  store?: CaptureStore;
+  /** Object URL for showing a capture that came back from the store. */
+  previewOf?: (image: ProcessedImage) => string;
   onRemove?: (item: UploadItem) => void;
   sleep?: (ms: number) => Promise<void>;
   newKey?: () => string;
@@ -32,7 +38,7 @@ interface Hooks {
 
 const PERMANENT = new Set(["quota_exceeded", "uploads_closed", "file_too_large", "invalid_type", "invalid_input", "event_not_found"]);
 const AUTH = new Set(["unauthorized", "guest_not_found"]);
-const AUTO_RETRIES = 2;
+const AUTO_RETRIES = 4;
 const DONE_VISIBLE_MS = 4000;
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -44,7 +50,7 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export class UploadQueue {
   private items: UploadItem[] = [];
   private listeners = new Set<() => void>();
-  private eventListeners = new Map<QueueEvent, Set<() => void>>();
+  private eventListeners = new Map<QueueEvent, Set<Listener>>();
   private running = false;
   private sleep: (ms: number) => Promise<void>;
   private newKey: () => string;
@@ -67,7 +73,7 @@ export class UploadQueue {
   getSnapshot = () => this.items;
 
   /** Subscribe to lifecycle events; returns an unsubscribe function. */
-  on(event: QueueEvent, listener: () => void) {
+  on(event: QueueEvent, listener: Listener) {
     const set = this.eventListeners.get(event) ?? new Set();
     set.add(listener);
     this.eventListeners.set(event, set);
@@ -76,8 +82,8 @@ export class UploadQueue {
     };
   }
 
-  private fire(event: QueueEvent) {
-    for (const l of this.eventListeners.get(event) ?? []) l();
+  private fire(event: QueueEvent, item: UploadItem) {
+    for (const l of this.eventListeners.get(event) ?? []) l(item);
   }
 
   /** Captures that still occupy a quota slot from the guest's point of view. */
@@ -91,10 +97,26 @@ export class UploadQueue {
 
   add(image: ProcessedImage, preview?: string): string {
     const key = this.newKey();
-    this.items = [...this.items, { key, image, preview, status: "queued", retryable: true }];
+    void this.hooks.store?.save({ key, image });
+    this.enqueue([{ key, image, preview, status: "queued", retryable: true }]);
+    return key;
+  }
+
+  /** Picks up captures an earlier visit could not send. Their keys are unchanged, so none can be stored twice. */
+  async restore() {
+    const saved = (await this.hooks.store?.load()) ?? [];
+    this.enqueue(
+      saved
+        .filter((s) => !this.items.some((i) => i.key === s.key))
+        .map((s) => ({ ...s, preview: this.hooks.previewOf?.(s.image), status: "queued", retryable: true })),
+    );
+  }
+
+  private enqueue(items: UploadItem[]) {
+    if (!items.length) return;
+    this.items = [...this.items, ...items];
     this.emit();
     void this.pump();
-    return key;
   }
 
   retry(key: string) {
@@ -112,6 +134,7 @@ export class UploadQueue {
     const item = this.items.find((i) => i.key === key);
     if (!item || !["done", "failed"].includes(item.status)) return;
     this.items = this.items.filter((i) => i !== item);
+    void this.hooks.store?.remove(key);
     this.hooks.onRemove?.(item);
     this.emit();
   }
@@ -153,7 +176,8 @@ export class UploadQueue {
           await this.transport.complete(prep.photoId);
         }
         this.update(item.key, { status: "done" });
-        this.fire("done");
+        void this.hooks.store?.remove(item.key);
+        this.fire("done", item);
         void this.sleep(DONE_VISIBLE_MS).then(() => this.dismiss(item.key));
         return;
       } catch (e) {
@@ -162,14 +186,17 @@ export class UploadQueue {
           e instanceof ClientApiError ? e.message : "Foto gagal dikirim. Periksa koneksimu lalu coba lagi.";
         if (AUTH.has(code)) {
           this.update(item.key, { status: "failed", error: message, retryable: false });
-          this.fire("authLost");
+          void this.hooks.store?.remove(item.key);
+          this.fire("authLost", item);
           return;
         }
         const permanent = PERMANENT.has(code);
         if (!permanent && attempt < AUTO_RETRIES) {
-          await this.sleep(1500 * 2 ** attempt);
+          // Jitter: after an outage every phone in the room would otherwise retry in step.
+          await this.sleep(1500 * 2 ** attempt * (0.75 + Math.random() / 2));
           continue;
         }
+        if (permanent) void this.hooks.store?.remove(item.key);
         this.update(item.key, { status: "failed", error: message, retryable: !permanent });
         return;
       }

@@ -35,6 +35,19 @@ function save(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+async function fetchFile(file: ExportFile): Promise<Uint8Array> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(file.url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    } catch {
+      if (attempt === 3) throw new Error(`download_failed:${file.name}`);
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    }
+  }
+}
+
 /**
  * Downloads every file (4 at a time) and saves one ZIP per part. JPEGs are
  * stored uncompressed (level 0): recompressing them gains nothing.
@@ -48,9 +61,7 @@ export async function exportZip(files: ExportFile[], onProgress: (done: number, 
     const worker = async () => {
       while (next < part.length) {
         const file = part[next++];
-        const res = await fetch(file.url);
-        if (!res.ok) throw new Error(`download_failed:${file.name}`);
-        entries[file.name] = new Uint8Array(await res.arrayBuffer());
+        entries[file.name] = await fetchFile(file);
         onProgress(++done, files.length);
       }
     };
